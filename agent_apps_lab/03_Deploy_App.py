@@ -1,134 +1,19 @@
 # Databricks notebook source
-# /// script
-# [tool.databricks.environment]
-# environment_version = "6"
-# ///
 # MAGIC %md
-# MAGIC # Module 4 · Deploy the TechMart agent with Unity AI Gateway
+# MAGIC # 🚀 Module 3 — Deploy your agent (click-through)
+# MAGIC ### The validated deploy sequence as runnable cells — just **Run All**
 # MAGIC
-# MAGIC Deploy a TechMart agent whose LLM calls route through a Unity AI Gateway **model service**, so
-# MAGIC you can enforce PII masking and rate limits, capture usage and traces, and attribute cost by tag.
+# MAGIC Genie Code typically *runs this notebook* for you in Module 2. It's also the click-through
+# MAGIC fallback: use it when you'd rather click than chat, a Genie deploy hiccuped, or the chat header
+# MAGIC says **"memory: off"**. Re-running it is safe: it waits for any deployment already in flight,
+# MAGIC preserves the Lakebase resource, and tracks the exact deployment created by this run.
 # MAGIC
-# MAGIC 1. Configure the gateway (tracing + rate limits + PII guardrail)
-# MAGIC 2. Prepare the app source
-# MAGIC 3. Validate the gateway connection
-# MAGIC 4. Deploy
-# MAGIC 5. Test and observe
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 1 · Configure the gateway
-# MAGIC Enable payload logging (powers the Traces tab) and a per-user rate limit on the model service.
-
-# COMMAND ----------
-
-import base64, json, re, time, requests
-
-ctx   = dbutils.notebook.entry_point.getDbutils().notebook().getContext()
-HOST  = "https://" + spark.conf.get("spark.databricks.workspaceUrl")
-TOKEN = ctx.apiToken().get()
-H     = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
-
-GATEWAY          = "serverless_stable_n0czyh_catalog.agent_apps_gateway.techmart_gw"
-GATEWAY_BASE_URL = f"{HOST}/ai-gateway/mlflow/v1"
-cat, sch = GATEWAY.split(".")[0], GATEWAY.split(".")[1]
-ms = f"model-services/{GATEWAY}"
-
-r = requests.patch(f"{HOST}/api/2.1/unity-catalog/{ms}?update_mask=config.inference_table",
-    headers=H, json={"config": {"inference_table": {"catalog_name": cat, "schema_name": sch, "enabled": True}}})
-print("Payload logging:", r.status_code)
-r = requests.patch(f"{HOST}/api/2.1/unity-catalog/{ms}?update_mask=config.rate_limits",
-    headers=H, json={"config": {"rate_limits": [{"calls": 100, "renewal_period": "minute", "key": "user"}]}})
-print("Rate limit:", r.status_code)
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ### Add the PII guardrail
-# MAGIC In **AI Gateway → Model services → `techmart_gw` → Policies**, add a **PII detection** policy,
-# MAGIC apply it to **Output** (and Input), set the behavior to **Mask**, and save. This redacts personal
-# MAGIC data such as email addresses in the agent's replies.
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 2 · Prepare the app source
-# MAGIC Assemble the agent source and route its LLM client through the gateway.
-
-# COMMAND ----------
-
-EMAIL     = (spark.sql("SELECT current_user() AS u").collect()[0]["u"] or "").strip()
-BASE_DIR  = f"/Workspace/Users/{EMAIL}/agent_apps_lab"
-SRC_DIR   = f"{BASE_DIR}/agent"
-APP_DIR   = f"{BASE_DIR}/agent_gateway"
-AGENT_FILES = ["app.py", "app.yaml", "requirements.txt", "genie_tool.py", "README.md"]
-
-def ws_read(path):
-    r = requests.get(f"{HOST}/api/2.0/workspace/export", headers=H,
-                     params={"path": path, "format": "AUTO"}); r.raise_for_status()
-    return base64.b64decode(r.json()["content"]).decode()
-
-def ws_write(path, text):
-    r = requests.post(f"{HOST}/api/2.0/workspace/import", headers=H, json={
-        "path": path, "format": "AUTO", "overwrite": True,
-        "content": base64.b64encode(text.encode()).decode()}); r.raise_for_status()
-
-requests.post(f"{HOST}/api/2.0/workspace/mkdirs", headers=H, json={"path": APP_DIR})
-files = {f: ws_read(f"{SRC_DIR}/{f}") for f in AGENT_FILES}
-
-# app.py: route the LLM client through the gateway when GATEWAY_BASE_URL is set
-base   = "set_default_openai_client(AsyncDatabricksOpenAI())"
-routed = ('_GW = os.getenv("GATEWAY_BASE_URL", "")\n'
-          'set_default_openai_client(AsyncDatabricksOpenAI(base_url=_GW) if _GW else AsyncDatabricksOpenAI())')
-if base in files["app.py"]:
-    files["app.py"] = files["app.py"].replace(base, routed)
-
-# app.yaml: gateway endpoint + base URL
-y = files["app.yaml"].replace('value: "databricks-gpt-5-4"', f'value: "{GATEWAY}"')
-if "GATEWAY_BASE_URL" not in y:
-    y = y.rstrip() + f'\n  - name: GATEWAY_BASE_URL\n    value: "{GATEWAY_BASE_URL}"\n'
-files["app.yaml"] = y
-
-# requirements: client version that supports base_url routing
-if "databricks-openai" not in files["requirements.txt"]:
-    files["requirements.txt"] = files["requirements.txt"].rstrip() + "\ndatabricks-openai>=0.16.0\n"
-
-for f, text in files.items():
-    ws_write(f"{APP_DIR}/{f}", text)
-print("App source ready at", APP_DIR)
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 3 · Validate the gateway connection
-# MAGIC Confirm the LLM client can reach the gateway before deploying. With the PII guardrail in place,
-# MAGIC the email in the reply comes back masked.
-
-# COMMAND ----------
-
-# MAGIC %pip install -q "databricks-openai>=0.16.0"
-
-# COMMAND ----------
-
-# DBTITLE 1,Validate gateway connection
-import asyncio
-from databricks_openai import AsyncDatabricksOpenAI
-client = AsyncDatabricksOpenAI(base_url=GATEWAY_BASE_URL)
-
-async def check():
-    r = await client.chat.completions.create(model=GATEWAY, max_tokens=60,
-        messages=[{"role": "user", "content": "Reply verbatim: Reach us at jane.doe@example.com."}])
-    return r.choices[0].message.content
-
-print(await check())
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 4 · Deploy
-# MAGIC Create the app with its memory resource, grant database access, set the on-behalf-of scopes, and
-# MAGIC deploy. Safe to re-run.
+# MAGIC The five steps: **create** the app with its Lakebase memory resource → **wait** for compute →
+# MAGIC **set up database access** for memory → **set the OBO scopes** → **deploy**, confirm memory,
+# MAGIC and print your app URL.
+# MAGIC
+# MAGIC > ⏱️ A fresh deploy takes **5–10 minutes**, mostly waiting. While it runs, go meet your agent:
+# MAGIC > open `agent/app.py` and find `build_agent()` (the guide walks you through it).
 
 # COMMAND ----------
 
@@ -150,14 +35,14 @@ if username and username[0].isdigit():
     username = "u-" + username
 # Keep the TAIL when truncating — lab usernames share a long common prefix and differ in the
 # trailing digits (same rule as 00_Start_Here; don't build a different name here).
-APP_NAME = "agent-apps-techmart-gw"
+APP_NAME = "agent-apps-techmart"  # fixed name for this workspace deploy (was derived from email)
 assert APP_NAME and len(APP_NAME) <= 30 and re.fullmatch(r"[a-z0-9-]+", APP_NAME), APP_NAME
 
 TOKEN = dbutils.notebook.entry_point.getDbutils().notebook().getContext().apiToken().get()
 HOST = "https://" + spark.conf.get("spark.databricks.workspaceUrl")
 HEADERS = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
 
-SOURCE_CODE_PATH = f"/Workspace/Users/{EMAIL}/agent_apps_lab/agent_gateway"
+SOURCE_CODE_PATH = f"/Workspace/Users/{EMAIL}/agent_apps_lab/agent"
 LAKEBASE_PROJECT = "agent-apps-memory"
 LAKEBASE_BRANCH = "production"
 ROLES_PATH = f"/api/2.0/postgres/projects/{LAKEBASE_PROJECT}/branches/{LAKEBASE_BRANCH}/roles"
@@ -324,7 +209,7 @@ elif status == 404:
         "/api/2.0/apps",
         {
             "name": APP_NAME,
-            "description": "TechMart customer-support agent on Unity AI Gateway",
+            "description": "TechMart customer-support agent (DAIS 2026 lab)",
             "resources": [POSTGRES_RESOURCE],
         },
     )
@@ -597,13 +482,12 @@ displayHTML(
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 5 · Test and observe
-# MAGIC Open your app, authorize on the consent screen, then try:
-# MAGIC - *"What's the order status and customer email for order ORD-10001?"* — the email returns **masked**.
-# MAGIC - Send many messages quickly — once the per-user limit is reached, requests return **429**.
+# MAGIC ## ✅ Done — back to the lab
+# MAGIC 1. **Open your app URL** (above) → **Authorize** on the consent screen → say hello.
+# MAGIC 2. Check the chat header shows **memory: session** (your agent remembers the conversation —
+# MAGIC    you'll go look at the actual rows in Lakebase in Module 5½).
+# MAGIC 3. Continue with **Module 3** in the lab guide (the OBO governance story — try order
+# MAGIC    `ORD-10001` and watch the PII come back redacted).
 # MAGIC
-# MAGIC Then review the signals in the console (usage and traces take a few minutes to appear):
-# MAGIC - **Usage:** AI Gateway → `techmart_gw` → **Usage** — request volume, latency, tokens, cost.
-# MAGIC - **Traces:** AI Gateway → `techmart_gw` → **Traces**, or the inference table in
-# MAGIC   `serverless_stable_n0czyh_catalog.agent_apps_gateway`.
-# MAGIC - **Budget:** Account console → **Usage → Budgets**.
+# MAGIC > Something off? Re-running this whole notebook is always safe — it reuses the app, repairs
+# MAGIC > the role, re-deploys, and restarts only when needed.
