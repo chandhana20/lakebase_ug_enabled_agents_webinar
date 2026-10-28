@@ -33,18 +33,57 @@
 
 # MAGIC %md
 # MAGIC ## 1 · Create & configure the gateway (UI)
-# MAGIC Do this in the console — left sidebar → **AI Gateway** (`/ml/ai-gateway`). No code needed.
-# MAGIC
+# MAGIC Do this in the console — left sidebar → **AI Gateway** (`/ml/ai-gateway`). **Run the cell below
+# MAGIC first**: it reads your app's `app.yaml` and prints the exact **catalog / schema / name** to use, so
+# MAGIC the gateway lives alongside your app's data. Then follow the UI steps.
+
+# COMMAND ----------
+
+import base64, json, re, time, requests
+
+ctx   = dbutils.notebook.entry_point.getDbutils().notebook().getContext()
+HOST  = "https://" + spark.conf.get("spark.databricks.workspaceUrl")
+TOKEN = ctx.apiToken().get()
+H     = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
+EMAIL = (spark.sql("SELECT current_user() AS u").collect()[0]["u"] or "").strip()
+AGENT_DIR = f"/Workspace/Users/{EMAIL}/agent_apps_lab/agent"
+
+def ws_read(path):
+    r = requests.get(f"{HOST}/api/2.0/workspace/export", headers=H,
+                     params={"path": path, "format": "AUTO"}); r.raise_for_status()
+    return base64.b64decode(r.json()["content"]).decode()
+
+# Catalog & schema come from the app's app.yaml (WORKSHOP_CATALOG / WORKSHOP_SCHEMA),
+# so the gateway matches the app and nothing is hardcoded.
+_appyaml = ws_read(f"{AGENT_DIR}/app.yaml")
+def _env(key, default):
+    m = re.search(rf'name:\s*{key}\s*\n\s*value:\s*"([^"]*)"', _appyaml)
+    return m.group(1) if m else default
+GW_CATALOG = _env("WORKSHOP_CATALOG", "agent_apps_workshop")
+GW_SCHEMA  = _env("WORKSHOP_SCHEMA",  "shared")
+GW_NAME    = "techmart_gw"
+GATEWAY          = f"{GW_CATALOG}.{GW_SCHEMA}.{GW_NAME}"
+GATEWAY_BASE_URL = f"{HOST}/ai-gateway/mlflow/v1"
+
+print("Create your model service with these values (from app.yaml):")
+print(f"  Catalog: {GW_CATALOG}")
+print(f"  Schema:  {GW_SCHEMA}")
+print(f"  Name:    {GW_NAME}")
+print(f"  Full name (used by later steps): {GATEWAY}")
+
+# COMMAND ----------
+
+# MAGIC %md
 # MAGIC ### 1a · Create the model service + add a model
-# MAGIC **Model services** → **Create model service**:
+# MAGIC **Model services** → **Create model service** (use the values printed above):
+# MAGIC - **Catalog / Schema:** your app's `WORKSHOP_CATALOG` / `WORKSHOP_SCHEMA`
 # MAGIC - **Name:** `techmart_gw`
-# MAGIC - **Catalog:** `serverless_stable_n0czyh_catalog` · **Schema:** `agent_apps_gateway`
 # MAGIC - **Add model** → **Pay-per-token foundation model** → `system.ai.databricks-gpt-5-4` → traffic **100%**
 # MAGIC - **Save**. (Add a second model as a **fallback** if you want to demo routing.)
 # MAGIC
 # MAGIC ### 1b · Inference tables (tracing / payload logging)
-# MAGIC Open `techmart_gw` → **Inference tables** → **Set up** → catalog `serverless_stable_n0czyh_catalog`,
-# MAGIC schema `agent_apps_gateway` → **Save**. The table is created after the first request.
+# MAGIC Open `techmart_gw` → **Inference tables** → **Set up** → the **same catalog / schema** printed above
+# MAGIC → **Save**. The table is created after the first request.
 # MAGIC
 # MAGIC ### 1c · Rate limit
 # MAGIC `techmart_gw` → **Edit** → **Rate limits** → **Add** → scope **Per user**, **100 requests/min** → **Save**.
@@ -60,25 +99,6 @@
 # MAGIC - **Invalid keywords** — blocklist (e.g. a competitor name)
 # MAGIC
 # MAGIC You'll exercise all of these with the sample questions in **Step 5**.
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ### Handles for the rest of the notebook
-# MAGIC The gateway is configured in the UI above; this cell just sets the names the later steps reuse.
-
-# COMMAND ----------
-
-import base64, json, re, time, requests
-
-ctx   = dbutils.notebook.entry_point.getDbutils().notebook().getContext()
-HOST  = "https://" + spark.conf.get("spark.databricks.workspaceUrl")
-TOKEN = ctx.apiToken().get()
-H     = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
-
-GATEWAY          = "serverless_stable_n0czyh_catalog.agent_apps_gateway.techmart_gw"
-GATEWAY_BASE_URL = f"{HOST}/ai-gateway/mlflow/v1"
-print("Gateway:", GATEWAY)
 
 # COMMAND ----------
 
@@ -699,7 +719,7 @@ displayHTML(
 # MAGIC ### Where to look
 # MAGIC Usage and traces take a few minutes to appear.
 # MAGIC - **Usage:** AI Gateway → `techmart_gw` → **Usage** (volume, latency, tokens, cost)
-# MAGIC - **Traces:** AI Gateway → `techmart_gw` → **Traces**, or the inference table in `agent_apps_gateway`
+# MAGIC - **Traces:** AI Gateway → `techmart_gw` → **Traces**, or the inference table in that catalog/schema
 # MAGIC - **Budget:** Account console → **Usage → Budgets**
 
 # COMMAND ----------
