@@ -24,7 +24,7 @@
 # MAGIC 4. 3 intentional quality **bugs** students discover and fix
 # MAGIC 5. Vector Search endpoint + `product_docs_vs` delta-sync index
 # MAGIC 6. The 3 **UC function tools** (`get_product_details`, `get_order_status`, `get_return_policy`)
-# MAGIC 7. Grants to `account users` (USE CATALOG / USE SCHEMA / SELECT / EXECUTE)
+# MAGIC 7. Grants to `account users` (USE CATALOG / USE SCHEMA / SELECT / EXECUTE / CREATE SERVICE / CREATE TABLE)
 # MAGIC 8. Governance: UC column mask on `orders` PII (unmasked only for the admin group)
 # MAGIC 9. A shared **PRO serverless SQL warehouse** granted to all users (for the agent's OBO lookup)
 # MAGIC 10. A shared autoscaling **Lakebase** project (`agent-apps-memory`), `users` CAN MANAGE on it
@@ -454,6 +454,9 @@ for stmt in [
     f"GRANT USE SCHEMA ON SCHEMA `{CATALOG}`.`{SCHEMA}` TO `account users`",
     f"GRANT SELECT ON SCHEMA `{CATALOG}`.`{SCHEMA}` TO `account users`",
     f"GRANT EXECUTE ON SCHEMA `{CATALOG}`.`{SCHEMA}` TO `account users`",
+    # Module 4: let students create the AI Gateway model service + its inference table here
+    f"GRANT CREATE SERVICE ON SCHEMA `{CATALOG}`.`{SCHEMA}` TO `account users`",
+    f"GRANT CREATE TABLE ON SCHEMA `{CATALOG}`.`{SCHEMA}` TO `account users`",
 ]:
     try:
         spark.sql(stmt)
