@@ -147,7 +147,7 @@ for p in cfg.get("service_policies", []):
 # MAGIC                      "categories": "class.email_address,class.phone_number,class.credit_card,class.us_ssn"}},
 # MAGIC         {"name": "block_unsafecontent", "handler": "system.ai.block_unsafe_content", "rank": 20,
 # MAGIC          "policy_type": "POLICY_TYPE_BUILTIN",
-# MAGIC          "options": {"model_service": "system.ai.databricks-gpt-5-4-mini", "phases": "pre_call,post_call"}}]}})
+# MAGIC          "options": {"model_service": "system.ai.claude-opus-4-5", "phases": "pre_call,post_call"}}]}})
 # MAGIC ```
 
 # COMMAND ----------

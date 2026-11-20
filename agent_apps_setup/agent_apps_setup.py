@@ -1384,7 +1384,7 @@ from databricks.sdk.service import catalog as _cat
 dbutils.widgets.text("gw_service_name", "techmart_gw", "GW: model service name")
 dbutils.widgets.text("gw_primary_model", "system.ai.databricks-gpt-5-4", "GW: primary model")
 dbutils.widgets.text("gw_fallback_model", "system.ai.databricks-claude-haiku-5-5", "GW: fallback model")
-dbutils.widgets.text("gw_judge_model", "system.ai.databricks-gpt-5-4-mini", "GW: unsafe-content judge")
+dbutils.widgets.text("gw_judge_model", "system.ai.claude-opus-4-5", "GW: unsafe-content judge (MODEL-SERVICE, not a pay-per-token model)")
 dbutils.widgets.dropdown("deploy_gateway_app", "true", ["true", "false"], "GW: pre-deploy app2")
 dbutils.widgets.text("lab_dir_name", "agent_apps_lab", "GW: lab folder (app2 source)")
 
@@ -1456,21 +1456,39 @@ except Exception as e:
 
 # Step 13c — attach guardrails (PII masking + unsafe-content judge). No rate limit.
 # Beta: requires the "Unity Gateway Service Policies" workspace preview.
-gw_policies = [
-    {"name": "mask_pii", "policy_type": "POLICY_TYPE_BUILTIN", "handler": "system.ai.detect_sensitive_data",
-     "rank": 10, "options": {"action": "transform", "phases": "pre_call,post_call",
-                             "categories": "class.email_address,class.phone_number,class.credit_card,class.us_ssn"}},
-    {"name": "block_unsafecontent", "policy_type": "POLICY_TYPE_BUILTIN", "handler": "system.ai.block_unsafe_content",
-     "rank": 20, "options": {"model_service": GW_JUDGE, "phases": "pre_call,post_call"}},
-]
-try:
-    w.api_client.do("PATCH", GW_PATH, query={"update_mask": "config.service_policies"},
-                    body={"config": {"service_policies": gw_policies}})
+#
+# Two hard-won rules baked in here:
+#  1. The unsafe-content judge (`model_service`) must be a **model-SERVICE securable** — NOT a
+#     pay-per-token foundation-model name. e.g. `system.ai.databricks-gpt-5-4-mini` is a model,
+#     not a service, and the whole PATCH fails NotFound. `gw_judge_model` defaults to a
+#     model-service (system.ai.claude-opus-4-5); override per workspace if needed.
+#  2. Attach PII mask and unsafe-content **independently**. A single all-or-nothing PATCH means an
+#     unreachable judge silently takes PII masking down with it (PII mask needs no judge and must
+#     always land). So: attach mask_pii first; then try to add unsafe-content; on failure keep mask.
+_mask_policy = {"name": "mask_pii", "policy_type": "POLICY_TYPE_BUILTIN", "handler": "system.ai.detect_sensitive_data",
+                "rank": 10, "options": {"action": "transform", "phases": "pre_call,post_call",
+                                        "categories": "class.email_address,class.phone_number,class.credit_card,class.us_ssn"}}
+_block_policy = {"name": "block_unsafecontent", "policy_type": "POLICY_TYPE_BUILTIN", "handler": "system.ai.block_unsafe_content",
+                 "rank": 20, "options": {"model_service": GW_JUDGE, "phases": "pre_call,post_call"}}
+
+
+def _attach_policies(policies, label):
+    try:
+        w.api_client.do("PATCH", GW_PATH, query={"update_mask": "config.service_policies"},
+                        body={"config": {"service_policies": policies}})
+        return True
+    except Exception as e:
+        print(f"  *** {label} not attached: {str(e)[:220]}")
+        return False
+
+
+# PII mask first (deterministic, no judge) — must always land.
+if _attach_policies([_mask_policy], "mask_pii (is the 'Unity Gateway Service Policies' preview enabled?)"):
+    # then add unsafe-content with the judge; if the judge isn't a reachable model-service, keep mask only.
+    if not _attach_policies([_mask_policy, _block_policy], f"block_unsafecontent (judge={GW_JUDGE})"):
+        print(f"  Kept mask_pii only — ensure gw_judge_model ('{GW_JUDGE}') is a reachable MODEL-SERVICE.")
     _attached = w.api_client.do("GET", GW_PATH)["config"].get("service_policies", [])
-    print("  Guardrails attached:", [(p["name"], p["handler"], p.get("rank")) for p in _attached])
-except Exception as e:
-    print(f"  *** Could not attach service policies — is the 'Unity Gateway Service Policies' "
-          f"preview enabled? {str(e)[:260]}")
+    print("  Guardrails on service:", [(p["name"], p["handler"]) for p in _attached])
 
 # COMMAND ----------
 

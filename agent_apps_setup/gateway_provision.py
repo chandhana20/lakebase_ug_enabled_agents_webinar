@@ -47,7 +47,7 @@ dbutils.widgets.text("workshop_schema", "shared", "Shared schema")
 dbutils.widgets.text("service_name", "techmart_gw", "Model service name")
 dbutils.widgets.text("primary_model", "system.ai.databricks-gpt-5-4", "Primary (pay-per-token)")
 dbutils.widgets.text("fallback_model", "system.ai.databricks-claude-haiku-5-5", "Fallback (pay-per-token)")
-dbutils.widgets.text("judge_model", "system.ai.databricks-gpt-5-4-mini", "Unsafe-content LLM judge")
+dbutils.widgets.text("judge_model", "system.ai.claude-opus-4-5", "Unsafe-content judge (MODEL-SERVICE, not a pay-per-token model)")
 dbutils.widgets.text("grantee", "account users", "Principal granted EXECUTE")
 dbutils.widgets.dropdown("deploy_app2", "false", ["true", "false"], "Pre-deploy gateway app (needs full lab infra)")
 dbutils.widgets.text("lab_base_dir", "", "Lab folder (blank = sibling agent_apps_lab)")
@@ -208,41 +208,43 @@ except Exception as e:
 
 # COMMAND ----------
 
-policies = [
-    {
-        "name": "mask_pii",
-        "policy_type": "POLICY_TYPE_BUILTIN",
-        "handler": "system.ai.detect_sensitive_data",
-        "rank": 10,  # deterministic check runs first
-        "options": {
-            "action": "transform",  # redact instead of block
-            "phases": "pre_call,post_call",
-            "categories": "class.email_address,class.phone_number,class.credit_card,class.us_ssn",
-        },
-    },
-    {
-        "name": "block_unsafecontent",
-        "policy_type": "POLICY_TYPE_BUILTIN",
-        "handler": "system.ai.block_unsafe_content",
-        "rank": 20,  # LLM judge runs after the cheap check
-        "options": {"model_service": JUDGE_SERVICE, "phases": "pre_call,post_call"},
-    },
-]
+# Two hard-won rules:
+#  1. `block_unsafecontent`'s judge (`model_service`) must be a model-SERVICE securable, NOT a
+#     pay-per-token model name (e.g. system.ai.databricks-gpt-5-4-mini is a model, not a service →
+#     the whole PATCH fails NotFound). `judge_model` defaults to a model-service.
+#  2. Attach mask_pii and unsafe-content INDEPENDENTLY — a single all-or-nothing PATCH lets an
+#     unreachable judge silently take PII masking down with it. PII mask needs no judge; it must land.
+mask_pii_policy = {
+    "name": "mask_pii", "policy_type": "POLICY_TYPE_BUILTIN", "handler": "system.ai.detect_sensitive_data",
+    "rank": 10,  # deterministic check runs first
+    "options": {"action": "transform", "phases": "pre_call,post_call",
+                "categories": "class.email_address,class.phone_number,class.credit_card,class.us_ssn"},
+}
+block_policy = {
+    "name": "block_unsafecontent", "policy_type": "POLICY_TYPE_BUILTIN", "handler": "system.ai.block_unsafe_content",
+    "rank": 20,  # LLM judge runs after the cheap check
+    "options": {"model_service": JUDGE_SERVICE, "phases": "pre_call,post_call"},
+}
 
-try:
-    w.api_client.do(
-        "PATCH",
-        SERVICE_PATH,
-        query={"update_mask": "config.service_policies"},
-        body={"config": {"service_policies": policies}},
-    )
+
+def _attach(policies, label):
+    try:
+        w.api_client.do("PATCH", SERVICE_PATH, query={"update_mask": "config.service_policies"},
+                        body={"config": {"service_policies": policies}})
+        return True
+    except Exception as e:
+        print(f"  *** {label} not attached: {str(e)[:260]}")
+        return False
+
+
+# PII mask first (deterministic, always lands); then add the judge-based unsafe policy.
+if _attach([mask_pii_policy], "mask_pii (is the 'Unity Gateway Service Policies' preview enabled?)"):
+    if not _attach([mask_pii_policy, block_policy], f"block_unsafecontent (judge={JUDGE_SERVICE})"):
+        print(f"  Kept mask_pii only — ensure judge_model ('{JUDGE_SERVICE}') is a reachable MODEL-SERVICE.")
     attached = w.api_client.do("GET", SERVICE_PATH)["config"].get("service_policies", [])
     display(spark.createDataFrame(
         [(p["name"], p["handler"], p.get("rank"), json.dumps(p.get("options"))) for p in attached],
         "name string, handler string, rank int, options string"))
-except Exception as e:
-    print(f"  *** Could not attach service policies — is the 'Unity Gateway Service Policies' "
-          f"preview enabled? {str(e)[:300]}")
 
 # COMMAND ----------
 
