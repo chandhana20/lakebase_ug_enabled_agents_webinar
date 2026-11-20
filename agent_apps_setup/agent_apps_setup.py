@@ -5,7 +5,8 @@
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC # agent_apps_setup — workspace provisioning for "Hands on: Agent Apps Workshop"
+# MAGIC # agent_apps_setup — workspace provisioning for "App Developer · Session 4 — Agentic Apps with Genie + Unity AI Gateway"
+# MAGIC *`[S4-GENIE]` heading updated 2026-11-01 (was "Hands on: Agent Apps Workshop"). Zip file names are unchanged.*
 # MAGIC
 # MAGIC **Framework-native `workspace_setup` notebook** (the bricks paradigm). The DB Academy / Vocareum
 # MAGIC framework runs this once per shared lab workspace, as the **privileged setup identity**, on
@@ -20,12 +21,14 @@
 # MAGIC students (no per-user schemas). Provisions (idempotent):
 # MAGIC 1. Catalog `agent_apps_workshop` + `shared` schema
 # MAGIC 2. Source tables `products`, `orders`, `policies` (data embedded below — self-contained)
+# MAGIC    - 🆕 **2b `[S4-GENIE]`** support-analytics tables for Genie: `customers`, typed/expanded `orders`,
+# MAGIC      `returns`, `support_tickets` (planted battery-defect story)
 # MAGIC 3. `product_docs` (derived from products, CDF enabled for Vector Search)
 # MAGIC 4. 3 intentional quality **bugs** students discover and fix
 # MAGIC 5. Vector Search endpoint + `product_docs_vs` delta-sync index
 # MAGIC 6. The 3 **UC function tools** (`get_product_details`, `get_order_status`, `get_return_policy`)
 # MAGIC 7. Grants to `account users` (USE CATALOG / USE SCHEMA / SELECT / EXECUTE / CREATE SERVICE / CREATE TABLE)
-# MAGIC 8. Governance: UC column mask on `orders` PII (unmasked only for the admin group)
+# MAGIC 8. Governance: UC column mask on `orders` PII (unmasked only for the admin group) — `[S4-GENIE]` + `customers` PII
 # MAGIC 9. A shared **PRO serverless SQL warehouse** granted to all users (for the agent's OBO lookup)
 # MAGIC 10. A shared autoscaling **Lakebase** project (`agent-apps-memory`), `users` CAN MANAGE on it
 # MAGIC     (so each student's app attaches it as a `postgres` resource — SP memory, per-app schema),
@@ -37,6 +40,41 @@
 # MAGIC
 # MAGIC Ported from `setup/workspace_setup.py`; runs `spark.sql()` on UC-enabled serverless compute, so
 # MAGIC no warehouse discovery / SQL-Execution-API is needed for provisioning.
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 📝 Session 4 change log (vs upstream `databricks/tmm/agent_apps_workshop`)
+# MAGIC *Merged 2026-11-01 into Chandhana's workspace copy. Her own changes (Step 1 catalog try/except,
+# MAGIC Step 7 `CREATE SERVICE`/`CREATE TABLE` grants for Module 4) are kept as she wrote them and are untagged.*
+# MAGIC Every changed or new cell is tagged so you can search for it:
+# MAGIC
+# MAGIC | Tag | Meaning |
+# MAGIC |---|---|
+# MAGIC | **`[S4-GENIE]`** | Added for the Genie tool (support-analytics data the agent routes to Genie) |
+# MAGIC | **`[S4-FIX]`** | Fixes an upstream bug found while adding Genie (setup was not safe to re-run) |
+# MAGIC | **`[S4-PORT]`** | Lets setup run outside Vocareum (configurable names, optional guide app) |
+# MAGIC | **`[S4-NOTE]`** | Operational notes for whoever reuses this content (timing, moved dependencies) — no code change |
+# MAGIC
+# MAGIC | Where | Tag | Change |
+# MAGIC |---|---|---|
+# MAGIC | Config cell | `[S4-PORT]` | New widgets `gov_schema` (default `governance`) and `deploy_guide_app` (default `true`) |
+# MAGIC | Config cell | `[S4-GENIE]` | `PII_COLUMNS` is now per-table so the new `customers` table is masked too |
+# MAGIC | Step 1 | *(Chandhana)* | `CREATE CATALOG` wrapped in try/except so an existing catalog is reused |
+# MAGIC | Step 7 | *(Chandhana)* | `CREATE SERVICE` + `CREATE TABLE` grants so students can build the AI Gateway model service (Module 4) |
+# MAGIC | Step 2 | `[S4-GENIE]` | `orders` no longer loaded here as all-STRING CSV — built typed in Step 2b |
+# MAGIC | **Step 2b (new)** | `[S4-GENIE]` | Generates `customers`, `orders` (typed, expanded, `lot_code`), `returns`, `support_tickets` with the planted battery defect |
+# MAGIC | Config cell | `[S4-GENIE]` | `LAB_START_DATE` (`2026-12-02`) + blank `data_as_of` widget: a run within 3 days before the lab gets data ending the day before the lab; any other run gets data ending yesterday; a widget value overrides. Step 2b dates count backward from it |
+# MAGIC | Config cell | `[S4-PORT]` | `workshop_catalog` / `workshop_schema` defaults stay the Vocareum targets `agent_apps_workshop` / `shared` (Vocareum passes no widget values); must match `agent/app.yaml` + `GENIE_AGENT_SPEC.md` |
+# MAGIC | Step 2b | `[S4-GENIE]` | Prints a **Genie demo cheat sheet** (opener customer/order, trend, lots, counts) — values shift with `data_as_of` |
+# MAGIC | Step 4 | `[S4-FIX]` | Reset `product_docs` text before injecting Bugs 1–2 (re-runs used to stack the sentences) |
+# MAGIC | Step 5 | `[S4-FIX]` | Re-sync the existing VS index so it picks up `product_docs` changes |
+# MAGIC | Step 8 | `[S4-GENIE]` / `[S4-PORT]` | Masks applied per table (`orders` + `customers`); schema from the `gov_schema` widget |
+# MAGIC | Steps 1 + 7 | `[S4-NOTE]` | The catalog is invisible to every user except the setup identity for ~15 min, until Step 7's grants run |
+# MAGIC | Step 11 | `[S4-NOTE]` | Both skill sources this step downloads from have moved (only `mlflow-onboarding` installed on 2026-11-01) |
+# MAGIC | Step 12 | `[S4-PORT]` | Guide-app deploy skipped when `deploy_guide_app=false` |
+# MAGIC
+# MAGIC Genie agent spec + student flow: `agent_apps_lab/GENIE_AGENT_SPEC.md` and `02_Add_Genie` (Module 2).
 
 # COMMAND ----------
 
@@ -53,10 +91,24 @@ import time
 # defaults so the notebook is also runnable interactively (falls back to notebook auth).
 dbutils.widgets.text("host", "", "Workspace URL (injected)")
 dbutils.widgets.text("token", "", "Admin token (injected)")
+# [S4-PORT] Vocareum runs this notebook with NO widget values, so these defaults are what every lab
+# workspace gets. They must match agent/app.yaml (WORKSHOP_CATALOG/SCHEMA) and GENIE_AGENT_SPEC.md.
+# (On an FEVM without CREATE CATALOG, type an existing catalog/schema here AND set the same two
+# values in agent/app.yaml + the spec — staging only; never export those edits to Vocareum.)
 dbutils.widgets.text("workshop_catalog", "agent_apps_workshop", "Workshop catalog")
 dbutils.widgets.text("workshop_schema", "shared", "Shared schema")
 dbutils.widgets.text("vs_endpoint", "agent-apps-vs", "Vector Search endpoint")
 dbutils.widgets.text("admin_group", "admins", "Admin group (unmasked PII)")
+# [S4-PORT] two new widgets: mask-function schema name, and whether to deploy the guide app
+dbutils.widgets.text("gov_schema", "governance", "Governance schema (mask fn)")
+dbutils.widgets.dropdown("deploy_guide_app", "true", ["true", "false"], "Deploy lab-guide app")
+# [S4-GENIE] Support-data date. Leave the widget BLANK (Vocareum can't pass values) and set
+# LAB_START_DATE once per delivery: a run within LAB_PREP_WINDOW_DAYS before the lab (or on lab day)
+# gets data ending the day BEFORE the lab; any other run gets data ending yesterday. A value typed
+# into the widget overrides both (YYYY-MM-DD).
+LAB_START_DATE = "2026-12-02"
+LAB_PREP_WINDOW_DAYS = 3
+dbutils.widgets.text("data_as_of", "", "Support data as-of date (YYYY-MM-DD; blank = auto)")
 
 HOST = dbutils.widgets.get("host").strip()
 TOKEN = dbutils.widgets.get("token").strip()
@@ -64,6 +116,8 @@ CATALOG = dbutils.widgets.get("workshop_catalog").strip()
 SCHEMA = dbutils.widgets.get("workshop_schema").strip()
 VS_ENDPOINT = dbutils.widgets.get("vs_endpoint").strip()
 ADMIN_GROUP = dbutils.widgets.get("admin_group").strip()
+GOV_SCHEMA = dbutils.widgets.get("gov_schema").strip()  # [S4-PORT] was hardcoded "governance" in Step 8
+DEPLOY_GUIDE_APP = dbutils.widgets.get("deploy_guide_app") == "true"
 
 # Workspace-local group for resource-level permission APIs (warehouses, workspace ACLs). Use the
 # built-in workspace `users` group — NOT `account users`: the account group resolves for UC SQL
@@ -72,8 +126,10 @@ ADMIN_GROUP = dbutils.widgets.get("admin_group").strip()
 # (The framework's own warehouse/VS grants use `users` too.)
 ALL_USERS_GROUP = "users"
 
-# Columns in `orders` that contain customer PII and get masked for non-admins
-PII_COLUMNS = ["customer_email", "shipping_address"]
+# Columns that contain customer PII and get masked for non-admins.
+# [S4-GENIE] was a flat list for `orders` only; now per-table so `customers` is masked too.
+PII_COLUMNS = {"orders": ["customer_email", "shipping_address"],
+               "customers": ["email", "shipping_address"]}
 
 from databricks.sdk import WorkspaceClient
 
@@ -151,7 +207,16 @@ price_match_policy,"TechMart will match the price of any identical in-stock item
 
 # COMMAND ----------
 
-# MAGIC %md ## Step 1 — Catalog & schema
+# MAGIC %md
+# MAGIC ## Step 1 — Catalog & schema
+# MAGIC > ⏱️ **`[S4-NOTE]` The catalog is NOT visible to anyone yet.** It is created here, owned by the
+# MAGIC > setup identity (the Vocareum service principal), but `account users` only gets `USE CATALOG` /
+# MAGIC > `SELECT` in **Step 7** — after Steps 2–6, including Step 5's wait of up to ~10 min for the Vector
+# MAGIC > Search index. For roughly the first **15 minutes** of a provision, students *and workspace admins*
+# MAGIC > see no `agent_apps_workshop` catalog in Catalog Explorer (admins aren't metastore admins), even
+# MAGIC > though the job log shows data being created. **Wait for the setup job to reach Succeeded before
+# MAGIC > testing**, or pre-provision workspaces ahead of the session (Session 4 provisions on Dec 1 for a
+# MAGIC > Dec 2 lab). Observed 2026-11-01 on a Vocareum test workspace.
 
 # COMMAND ----------
 
@@ -195,8 +260,326 @@ def load_table(table, csv_text):
 
 
 load_table("products", PRODUCTS_CSV)
-load_table("orders", ORDERS_CSV)
 load_table("policies", POLICIES_CSV)
+# [S4-GENIE] `orders` removed from this list — it is built (typed, expanded) in Step 2b from
+# ORDERS_CSV + generated rows. products/policies are unchanged.
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 🆕 Step 2b — Support-analytics data for the Genie tool `[S4-GENIE]`
+# MAGIC *New cell (two cells: this description + the generator below).*
+# MAGIC
+# MAGIC **Tables:** `customers`, `orders`, `returns`, `support_tickets`.
+# MAGIC Typed tables that Genie answers aggregate questions over (counts, trends, rates, comparisons) —
+# MAGIC the questions the point-lookup UC functions can't. Generated deterministically (fixed seed, fixed
+# MAGIC `DATA_AS_OF` date) so every workspace gets identical numbers. The 20 original `ORDERS_CSV` rows
+# MAGIC (ORD-10001..10020) are kept verbatim so the UC functions, Module 3/4 prompts and evals still work.
+# MAGIC
+# MAGIC **Planted Genie story — a growing battery defect:** AudioMax Sport Earbuds (P006) units from
+# MAGIC production lots `P006-L2603` onward (a supplier change in March 2026) fail battery at 12% and
+# MAGIC worsen ~6 pts per lot (vs a ~1.5% baseline). Battery tickets climb month over month from May 2026; a share turn into
+# MAGIC refunds, and a few mention overheating (High priority). Similar earbuds (P020) and P005 stay at
+# MAGIC baseline, so the defect is specific to one product and one lot range. The marketing doc still
+# MAGIC promises an "8-hour battery" — Vector Search alone will never surface the problem.
+
+# COMMAND ----------
+
+# [S4-GENIE] NEW CELL — generates customers / orders / returns / support_tickets (see markdown above).
+import random
+from datetime import date, timedelta
+from decimal import Decimal
+
+from pyspark.sql.types import DateType, DecimalType, IntegerType
+
+# All generated dates count BACKWARD from DATA_AS_OF (the `data_as_of` widget: the day before the
+# lab; blank = run date - 1). Same seed + same window length = the same story whatever the date —
+# only the calendar labels (months, lot codes) shift.
+_as_of = dbutils.widgets.get("data_as_of").strip()
+_lab_start = date.fromisoformat(LAB_START_DATE)
+_today = date.today()  # serverless clock is UTC
+if _as_of:
+    DATA_AS_OF, _why = date.fromisoformat(_as_of), "data_as_of widget"
+elif _lab_start - timedelta(days=LAB_PREP_WINDOW_DAYS) <= _today <= _lab_start:
+    DATA_AS_OF, _why = _lab_start - timedelta(days=1), f"pre-provisioning for the {LAB_START_DATE} lab"
+else:
+    DATA_AS_OF, _why = _today - timedelta(days=1), "yesterday (outside the lab prep window)"
+print(f"  DATA_AS_OF = {DATA_AS_OF}  ({_why})")
+WINDOW_DAYS = 652                  # ~21 months of order history ending on DATA_AS_OF
+GEN_START = DATA_AS_OF - timedelta(days=WINDOW_DAYS)
+DEFECT_PRODUCT = "P006"            # AudioMax Sport Earbuds
+
+
+def _months_back(d, n):
+    y, m = divmod(d.year * 12 + d.month - 1 - n, 12)
+    return y, m + 1
+
+
+DEFECT_FIRST_LOT = _months_back(DATA_AS_OF, 7)   # supplier change: lots from 7 months back are bad
+DISCONTINUED_LAST_SALE = DATA_AS_OF - timedelta(days=380)
+print(f"  Support data window: {GEN_START} .. {DATA_AS_OF}  |  first defective lot: "
+      f"{DEFECT_PRODUCT}-L{DEFECT_FIRST_LOT[0] % 100:02d}{DEFECT_FIRST_LOT[1]:02d}")
+
+def _lot_month(d):
+    # Units ship from the previous month's production lot.
+    first = d.replace(day=1) - timedelta(days=1)
+    return first.year, first.month
+
+def _lot_code(pid, d):
+    y, m = _lot_month(d)
+    return f"{pid}-L{y % 100:02d}{m:02d}"
+
+
+def build_support_data():
+    rng = random.Random(20261202)
+    products = {r["product_id"]: r for r in csv.DictReader(io.StringIO(PRODUCTS_CSV.strip()))}
+    seed_orders = list(csv.DictReader(io.StringIO(ORDERS_CSV.strip())))
+
+    # ---- customers: the 18 seed customers (from ORDERS_CSV) + generated ones ----
+    states = [("Austin", "TX", "South"), ("Dallas", "TX", "South"), ("Atlanta", "GA", "South"),
+              ("Miami", "FL", "South"), ("Nashville", "TN", "South"), ("Charlotte", "NC", "South"),
+              ("Denver", "CO", "West"), ("Seattle", "WA", "West"), ("Portland", "OR", "West"),
+              ("Phoenix", "AZ", "West"), ("San Diego", "CA", "West"), ("San Jose", "CA", "West"),
+              ("Chicago", "IL", "Central"), ("Minneapolis", "MN", "Central"), ("Columbus", "OH", "Central"),
+              ("Indianapolis", "IN", "Central"), ("Louisville", "KY", "Central"), ("Kansas City", "MO", "Central"),
+              ("Boston", "MA", "East"), ("Philadelphia", "PA", "East"), ("New York", "NY", "East"),
+              ("Baltimore", "MD", "East"), ("Pittsburgh", "PA", "East"), ("Hartford", "CT", "East")]
+    region_of = {st: rg for _, st, rg in states}
+    firsts = ["Ava", "Ben", "Chloe", "Dan", "Ella", "Finn", "Gia", "Hugo", "Isla", "Jon", "Kai", "Lena",
+              "Max", "Nora", "Owen", "Pia", "Ray", "Sara", "Theo", "Uma", "Vic", "Wes", "Xena", "Yara", "Zane"]
+    lasts = ["Adams", "Baker", "Chen", "Diaz", "Evans", "Fox", "Gupta", "Hill", "Ito", "Jones", "Khan",
+             "Lopez", "Meyer", "Nguyen", "Ortiz", "Patel", "Reed", "Silva", "Tran", "Vogel", "Wong", "Young"]
+    streets = ["Main St", "Oak Ave", "Pine Rd", "Elm St", "Maple Dr", "Cedar Ln", "Birch Blvd", "Lake Rd"]
+    tiers = ["Bronze"] * 50 + ["Silver"] * 30 + ["Gold"] * 15 + ["Platinum"] * 5
+
+    customers = {}
+    for o in seed_orders:
+        cid = o["customer_id"]
+        if cid in customers:
+            continue
+        first, last = (p.capitalize() for p in o["customer_email"].split("@")[0].split("."))
+        st = o["shipping_address"].split(",")[-1].split()[-2]  # "Austin TX 78701" -> TX
+        customers[cid] = dict(customer_id=cid, first_name=first, last_name=last,
+                              email=o["customer_email"], shipping_address=o["shipping_address"],
+                              state=st, region=region_of.get(st, "Central"),
+                              loyalty_tier=rng.choice(tiers),
+                              signup_date=date(2023, rng.randint(1, 12), rng.randint(1, 28)))
+    for n in range(len(customers) + 1, 301):
+        cid = f"CUST-{n:03d}"
+        first, last = rng.choice(firsts), rng.choice(lasts)
+        city, st, rg = rng.choice(states)
+        customers[cid] = dict(customer_id=cid, first_name=first, last_name=last,
+                              email=f"{first.lower()}.{last.lower()}{n}@email.com",
+                              shipping_address=f"{rng.randint(100, 9999)} {rng.choice(streets)}, {city} {st}",
+                              state=st, region=rg, loyalty_tier=rng.choice(tiers),
+                              signup_date=date(2023, 1, 1) + timedelta(days=rng.randint(0, 900)))
+    cust_ids = list(customers)
+
+    # ---- orders: seed rows verbatim + generated 2025-01-01 .. DATA_AS_OF ----
+    # Earbuds/headphones are popular so the defect has enough volume to show a clear trend.
+    weights = {pid: 3 for pid in products}
+    weights.update({"P006": 14, "P020": 10, "P005": 6, "P015": 6, "P018": 6, "P011": 5})
+    orders = []
+    for o in seed_orders:
+        od = date.fromisoformat(o["order_date"])
+        orders.append(dict(order_id=o["order_id"], customer_id=o["customer_id"],
+                           customer_email=o["customer_email"], product_id=o["product_id"],
+                           product_name=o["product_name"], order_date=od,
+                           delivery_date=od + timedelta(days=5) if o["status"] == "Delivered" else None,
+                           status=o["status"], shipping_address=o["shipping_address"],
+                           quantity=int(o["quantity"]), unit_price=Decimal(o["unit_price"]),
+                           total_price=Decimal(o["total_price"]), lot_code=_lot_code(o["product_id"], od)))
+    seq = 10021
+    d = GEN_START
+    while d <= DATA_AS_OF:
+        months_in = (d.year - GEN_START.year) * 12 + d.month - 1
+        for _ in range(rng.randint(6, 9) + months_in // 6):   # gentle growth
+            sellable = [p for p in products
+                        if products[p]["availability"] != "Discontinued" or d <= DISCONTINUED_LAST_SALE]
+            pid = rng.choices(sellable, weights=[weights[p] for p in sellable])[0]
+            c = customers[rng.choice(cust_ids)]
+            qty = 2 if rng.random() < 0.08 else 1
+            price = Decimal(products[pid]["price"])
+            age = (DATA_AS_OF - d).days
+            status = "Delivered" if age > 7 else ("Shipped" if age > 2 else "Processing")
+            orders.append(dict(order_id=f"ORD-{seq}", customer_id=c["customer_id"],
+                               customer_email=c["email"], product_id=pid,
+                               product_name=products[pid]["product_name"], order_date=d,
+                               delivery_date=d + timedelta(days=rng.randint(3, 7)) if status == "Delivered" else None,
+                               status=status, shipping_address=c["shipping_address"], quantity=qty,
+                               unit_price=price, total_price=price * qty, lot_code=_lot_code(pid, d)))
+            seq += 1
+        d += timedelta(days=1)
+
+    # ---- support_tickets + returns ----
+    battery_msgs = ["Earbuds only last about 2 hours on a full charge",
+                    "Left earbud will not hold a charge",
+                    "Charging case drains completely overnight",
+                    "Battery drops from 100% to 20% in under an hour",
+                    "Earbuds stopped charging after 3 weeks"]
+    overheat_msgs = ["Charging case gets hot to the touch while charging",
+                     "Earbud felt hot and smelled like burning plastic"]
+    other_cats = {
+        "Shipping": ["Package arrived late", "Tracking number not updating", "Box arrived damaged"],
+        "Setup": ["Cannot pair with my phone", "Need help with first-time setup"],
+        "Billing": ["Charged twice for one order", "Promo code was not applied"],
+        "Connectivity": ["Bluetooth keeps disconnecting", "Wi-Fi drops every few minutes"],
+        "Returns": ["How do I start a return?", "Where is my refund?"],
+    }
+    other_reasons = ["Changed mind", "Defective - other", "Damaged in shipping", "Not as described", "Wrong item"]
+    tickets, returns = [], []
+    tseq, rseq = 50001, 70001
+    for o in orders:
+        if o["delivery_date"] is None:
+            continue
+        pid, deliv = o["product_id"], o["delivery_date"]
+        ly, lm = _lot_month(o["order_date"])
+        p_battery = 0.0
+        if pid == DEFECT_PRODUCT:
+            k = (ly - DEFECT_FIRST_LOT[0]) * 12 + lm - DEFECT_FIRST_LOT[1]   # lots since the change
+            p_battery = min(0.12 + 0.06 * k, 0.45) if k >= 0 else 0.015      # worsens lot by lot
+        elif pid in ("P020", "P005"):
+            p_battery = 0.015
+        if p_battery and rng.random() < p_battery:
+            created = deliv + timedelta(days=rng.randint(5, 30))
+            if created <= DATA_AS_OF:
+                hot = pid == DEFECT_PRODUCT and rng.random() < 0.10
+                tickets.append(dict(ticket_id=f"TCK-{tseq}", customer_id=o["customer_id"],
+                                    order_id=o["order_id"], product_id=pid, created_date=created,
+                                    channel=rng.choice(["Chat", "Chat", "Email", "Phone"]),
+                                    category="Battery", priority="High" if hot else rng.choice(["Medium", "Low"]),
+                                    status="Open" if (DATA_AS_OF - created).days < 7 else "Resolved",
+                                    resolution_hours=None if (DATA_AS_OF - created).days < 7 else rng.randint(4, 72),
+                                    csat=rng.choice([1, 1, 2, 2, 3]),
+                                    summary=rng.choice(overheat_msgs if hot else battery_msgs)))
+                tseq += 1
+                if rng.random() < 0.55:
+                    rd = created + timedelta(days=rng.randint(2, 10))
+                    if rd <= DATA_AS_OF:
+                        returns.append(dict(return_id=f"RET-{rseq}", order_id=o["order_id"],
+                                            customer_id=o["customer_id"], product_id=pid, return_date=rd,
+                                            reason="Battery", refund_amount=o["total_price"],
+                                            status="Refunded" if (DATA_AS_OF - rd).days > 5 else "Pending"))
+                        rseq += 1
+                continue
+        if rng.random() < 0.06:
+            cat = rng.choice(list(other_cats))
+            created = deliv + timedelta(days=rng.randint(0, 30))
+            if created <= DATA_AS_OF:
+                tickets.append(dict(ticket_id=f"TCK-{tseq}", customer_id=o["customer_id"],
+                                    order_id=o["order_id"], product_id=pid, created_date=created,
+                                    channel=rng.choice(["Chat", "Email", "Phone"]), category=cat,
+                                    priority=rng.choice(["Low", "Low", "Medium"]),
+                                    status="Open" if (DATA_AS_OF - created).days < 5 else "Resolved",
+                                    resolution_hours=None if (DATA_AS_OF - created).days < 5 else rng.randint(1, 48),
+                                    csat=rng.choice([3, 4, 4, 5, 5]), summary=rng.choice(other_cats[cat])))
+                tseq += 1
+        if rng.random() < 0.04:
+            rd = deliv + timedelta(days=rng.randint(3, 40))
+            if rd <= DATA_AS_OF:
+                returns.append(dict(return_id=f"RET-{rseq}", order_id=o["order_id"],
+                                    customer_id=o["customer_id"], product_id=pid, return_date=rd,
+                                    reason=rng.choice(other_reasons), refund_amount=o["total_price"],
+                                    status=rng.choice(["Refunded", "Refunded", "Refunded", "Denied"])))
+                rseq += 1
+    return list(customers.values()), orders, returns, tickets
+
+
+S, D, I, M = StringType(), DateType(), IntegerType(), DecimalType(10, 2)
+SUPPORT_SCHEMAS = {
+    "customers": [("customer_id", S), ("first_name", S), ("last_name", S), ("email", S),
+                  ("shipping_address", S), ("state", S), ("region", S), ("loyalty_tier", S),
+                  ("signup_date", D)],
+    "orders": [("order_id", S), ("customer_id", S), ("customer_email", S), ("product_id", S),
+               ("product_name", S), ("order_date", D), ("delivery_date", D), ("status", S),
+               ("shipping_address", S), ("quantity", I), ("unit_price", M), ("total_price", M),
+               ("lot_code", S)],
+    "returns": [("return_id", S), ("order_id", S), ("customer_id", S), ("product_id", S),
+                ("return_date", D), ("reason", S), ("refund_amount", M), ("status", S)],
+    "support_tickets": [("ticket_id", S), ("customer_id", S), ("order_id", S), ("product_id", S),
+                        ("created_date", D), ("channel", S), ("category", S), ("priority", S),
+                        ("status", S), ("resolution_hours", I), ("csat", I), ("summary", S)],
+}
+SUPPORT_COMMENTS = {
+    "customers": "TechMart customers: loyalty tier, region, signup date. email/shipping_address are PII (column-masked).",
+    "orders": "One row per order (single product per order). lot_code = production lot the unit shipped from, e.g. P006-L2603 = made March 2026. customer_email/shipping_address are PII (column-masked).",
+    "returns": "Product returns and refunds. reason is a fixed code (Battery, Changed mind, Defective - other, Damaged in shipping, Not as described, Wrong item).",
+    "support_tickets": "Customer support tickets. category is a fixed code (Battery, Shipping, Setup, Billing, Connectivity, Returns). csat is 1-5 (null if open).",
+}
+
+# Rebuild when missing, still the legacy all-STRING 20-row `orders`, or generated for a different
+# DATA_AS_OF (recorded as a table property on `orders`).
+_needs_build = not all(spark.catalog.tableExists(f"{CATALOG}.{SCHEMA}.{t}") for t in SUPPORT_SCHEMAS)
+if not _needs_build:
+    _props = {r["key"]: r["value"] for r in spark.sql(f"SHOW TBLPROPERTIES {_fqn('orders')}").collect()}
+    _needs_build = _props.get("techmart.data_as_of") != DATA_AS_OF.isoformat()
+if _needs_build:
+    rows_by_table = dict(zip(SUPPORT_SCHEMAS, build_support_data()))
+    for t, cols in SUPPORT_SCHEMAS.items():
+        schema = StructType([StructField(c, typ, True) for c, typ in cols])
+        df = spark.createDataFrame([tuple(r[c] for c, _ in cols) for r in rows_by_table[t]], schema)
+        spark.sql(f"DROP TABLE IF EXISTS {_fqn(t)}")   # also drops any column masks; Step 8 re-applies
+        df.write.saveAsTable(f"{CATALOG}.{SCHEMA}.{t}")
+        spark.sql(f"COMMENT ON TABLE {_fqn(t)} IS '{SUPPORT_COMMENTS[t]}'")
+        print(f"  {t:<16} loaded {df.count()} rows")
+    spark.sql(f"ALTER TABLE {_fqn('orders')} SET TBLPROPERTIES ('techmart.data_as_of' = '{DATA_AS_OF.isoformat()}')")
+else:
+    print(f"  support-analytics tables already built for {DATA_AS_OF} — skipping")
+
+# ---- Demo cheat sheet: the values the storyline uses (they shift with DATA_AS_OF) ----
+_first_lot = f"{DEFECT_PRODUCT}-L{DEFECT_FIRST_LOT[0] % 100:02d}{DEFECT_FIRST_LOT[1]:02d}"
+_opener = spark.sql(f"""
+    SELECT t.ticket_id, t.order_id, t.created_date, t.summary, o.order_date, o.lot_code,
+           c.first_name, c.last_name, c.loyalty_tier
+    FROM {_fqn('support_tickets')} t
+    JOIN {_fqn('orders')} o USING (order_id)
+    JOIN {_fqn('customers')} c ON c.customer_id = t.customer_id
+    WHERE t.product_id = '{DEFECT_PRODUCT}' AND t.priority = 'High'
+    ORDER BY t.created_date DESC LIMIT 1
+""").collect()[0]
+_monthly = spark.sql(f"""
+    SELECT date_format(created_date, 'yyyy-MM') AS m, count(*) AS n FROM {_fqn('support_tickets')}
+    WHERE product_id = '{DEFECT_PRODUCT}' AND category = 'Battery'
+      AND created_date > add_months(DATE'{DATA_AS_OF}', -8)
+    GROUP BY 1 ORDER BY 1
+""").collect()
+_rates = spark.sql(f"""
+    SELECT o.product_name, round(100 * count(t.ticket_id) / sum(o.quantity), 1) AS per_100
+    FROM {_fqn('orders')} o
+    LEFT JOIN {_fqn('support_tickets')} t ON t.order_id = o.order_id AND t.category = 'Battery'
+    WHERE o.product_id IN ('P005', 'P006', 'P020') AND right(o.lot_code, 4) >= right('{_first_lot}', 4)
+    GROUP BY 1 ORDER BY 2 DESC
+""").collect()
+_lots = spark.sql(f"""
+    SELECT o.lot_code, round(100 * count(t.ticket_id) / count(*)) AS pct FROM {_fqn('orders')} o
+    LEFT JOIN {_fqn('support_tickets')} t ON t.order_id = o.order_id AND t.category = 'Battery'
+    WHERE o.product_id = '{DEFECT_PRODUCT}' AND o.order_date > add_months(DATE'{DATA_AS_OF}', -11)
+    GROUP BY 1 ORDER BY 1
+""").collect()
+_hot = spark.sql(f"SELECT count(*) AS n FROM {_fqn('support_tickets')} "
+                 f"WHERE product_id = '{DEFECT_PRODUCT}' AND priority = 'High'").collect()[0]["n"]
+_refunds = spark.sql(f"""
+    SELECT count(*) AS n, sum(refund_amount) AS amt FROM {_fqn('returns')}
+    WHERE product_id = '{DEFECT_PRODUCT}' AND reason = 'Battery' AND return_date >= add_months(DATE'{DATA_AS_OF}', -6)
+""").collect()[0]
+_outreach = spark.sql(f"""
+    SELECT count(DISTINCT o.customer_id) AS n FROM {_fqn('orders')} o
+    WHERE o.product_id = '{DEFECT_PRODUCT}' AND o.lot_code >= '{_first_lot}'
+      AND NOT EXISTS (SELECT 1 FROM {_fqn('support_tickets')} t WHERE t.order_id = o.order_id)
+""").collect()[0]["n"]
+DEMO_OPENER = (f"{_opener['first_name']} {_opener['last_name']} ({_opener['loyalty_tier']}), "
+               f"order {_opener['order_id']}, ticket {_opener['ticket_id']}: \"{_opener['summary']}\"")
+print()
+print("  ==== GENIE DEMO CHEAT SHEET (data as of", DATA_AS_OF, ") ====")
+print(f"  Opener:        {DEMO_OPENER}")
+print(f"                 ordered {_opener['order_date']}, lot {_opener['lot_code']}, ticket {_opener['created_date']}")
+print(f"  Battery tickets/month ({DEFECT_PRODUCT}): " + ", ".join(f"{r['m']}={r['n']}" for r in _monthly)
+      + "  (last month is month-to-date)")
+print(f"  First bad lot: {_first_lot}  |  lot failure %: " + ", ".join(f"{r['lot_code'][-4:]}={int(r['pct'])}%" for r in _lots))
+print("  Battery tickets per 100 units since first bad lot: " + ", ".join(f"{r['product_name']}={r['per_100']}" for r in _rates))
+print(f"  Overheating (High priority) tickets: {_hot}")
+print(f"  Battery refunds, last 6 months: {_refunds['n']} (${_refunds['amt']})")
+print(f"  Affected-lot buyers with no ticket yet: {_outreach}")
 
 # COMMAND ----------
 
@@ -240,6 +623,19 @@ else:
 
 docs_t = _fqn("product_docs")
 pol_t = _fqn("policies")
+
+# [S4-FIX] Reset every doc to its clean, generated text first so re-running setup never stacks the
+# injected sentences (Bugs 1 and 2 append text — without this reset, each run duplicates them).
+spark.sql(f"""
+    MERGE INTO {docs_t} d
+    USING {_fqn('products')} p ON d.product_id = p.product_id
+    WHEN MATCHED THEN UPDATE SET d.indexed_doc = CONCAT(
+        p.product_name, ' | Category: ', p.category,
+        ' | Price: $', p.price,
+        ' | Availability: ', p.availability,
+        ' | Warranty: ', p.warranty_years, ' year(s). ',
+        p.description)
+""")
 
 # BUG 1: discontinued products labelled as available
 disc = spark.sql(f"""
@@ -349,6 +745,14 @@ except Exception as e:
         index_exists = True
         print("  VS index exists (SDK attribute quirk) — skipping create")
 
+if index_exists:
+    # [S4-FIX] TRIGGERED pipeline: re-sync so the index picks up any product_docs changes from Step 4.
+    try:
+        w.vector_search_indexes.sync_index(index_name=index_name)
+        print("  VS index sync triggered (picks up any product_docs changes)")
+    except Exception as e:
+        print(f"  VS index sync not triggered (non-fatal): {e}")
+
 if not index_exists:
     w.vector_search_indexes.create_index(
         name=index_name,
@@ -445,7 +849,11 @@ print("  Created UC function tools: get_product_details, get_order_status, get_r
 
 # COMMAND ----------
 
-# MAGIC %md ## Step 7 — Grants to `account users`
+# MAGIC %md
+# MAGIC ## Step 7 — Grants to `account users`
+# MAGIC > ⏱️ **`[S4-NOTE]` This is the moment the catalog becomes visible to students and admins** (see the
+# MAGIC > Step 1 note). If you ever need it visible sooner, move this cell to right after Step 1 — the
+# MAGIC > schema-level grants (`SELECT`, `EXECUTE`, …) also cover tables and functions created later.
 
 # COMMAND ----------
 
@@ -477,7 +885,7 @@ print("  Permissions granted.")
 
 # COMMAND ----------
 
-GOV_SCHEMA = "governance"
+# [S4-PORT] GOV_SCHEMA now comes from the `gov_schema` widget (was hardcoded "governance").
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS `{CATALOG}`.`{GOV_SCHEMA}`")
 mask_fn = f"`{CATALOG}`.`{GOV_SCHEMA}`.`mask_pii`"
 spark.sql(f"""
@@ -501,16 +909,17 @@ for stmt in [
     except Exception as e:
         print(f"  Grant skipped (non-fatal): {e}")
 
-orders_t = _fqn("orders")
-for col in PII_COLUMNS:
-    try:
-        spark.sql(f"ALTER TABLE {orders_t} ALTER COLUMN `{col}` SET MASK {mask_fn}")
-        print(f"  Applied mask to orders.{col}")
-    except Exception as e:
-        if "already" in str(e).lower() or "mask" in str(e).lower():
-            print(f"  Mask on orders.{col} already applied — skipping")
-        else:
-            print(f"  Could not apply mask to orders.{col}: {e}")
+# [S4-GENIE] loop over every PII table (orders + customers); upstream masked orders only.
+for tbl, cols in PII_COLUMNS.items():
+    for col in cols:
+        try:
+            spark.sql(f"ALTER TABLE {_fqn(tbl)} ALTER COLUMN `{col}` SET MASK {mask_fn}")
+            print(f"  Applied mask to {tbl}.{col}")
+        except Exception as e:
+            if "already" in str(e).lower() or "mask" in str(e).lower():
+                print(f"  Mask on {tbl}.{col} already applied — skipping")
+            else:
+                print(f"  Could not apply mask to {tbl}.{col}: {e}")
 
 print(f"  Governance configured: orders PII masked for non-'{ADMIN_GROUP}' identities.")
 
@@ -687,6 +1096,17 @@ except Exception as e:
 # MAGIC `databricks-bundles`, `databricks-model-serving`, `databricks-vector-search`) and evaluate it in
 # MAGIC Module 5 (`agent-evaluation`). Inlined from the FE `mcp-ai-dev-kit` app's `_distribute_skills()`
 # MAGIC (uses `import_(format=RAW)` — AUTO fails under `.assistant/`). Best-effort; non-fatal.
+# MAGIC
+# MAGIC > ⚠️ **`[S4-NOTE]` Both download sources have moved — this step now installs almost nothing.**
+# MAGIC > - `databricks-solutions/ai-dev-kit` removed its `databricks-skills/` folder in **July 2026**; the
+# MAGIC >   skills now ship as official **Databricks AI Tools** (`databricks aitools install`, source repo
+# MAGIC >   `databricks/databricks-agent-skills`). So 0 AI Dev Kit skills install.
+# MAGIC > - `mlflow/skills` returned **404** for `agent-evaluation`, `instrumenting-with-mlflow-tracing`,
+# MAGIC >   `analyze-mlflow-trace`, `retrieving-mlflow-traces` on 2026-11-01; only `mlflow-onboarding` installed.
+# MAGIC > The lab still works: `03_Deploy_App` deploys without skills and `05_Evaluate_and_Fix` is a
+# MAGIC > ready-to-run notebook. Genie Code also ships much of this knowledge built in. Before reusing this
+# MAGIC > content, either repoint this cell at the new sources or drop it and any lab text that tells
+# MAGIC > students to explore preloaded skills.
 
 # COMMAND ----------
 
@@ -839,6 +1259,8 @@ else:
 GUIDE_APP_NAME = "agent-lab-guide"
 guide_app_url = None
 try:
+    if not DEPLOY_GUIDE_APP:  # [S4-PORT] optional guide app
+        raise RuntimeError("skipped (deploy_guide_app=false)")
     # The guide_app folder sits next to THIS notebook (shipped in the setup zip).
     _nb_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
     _setup_dir = "/Workspace" + "/".join(_nb_path.split("/")[:-1])

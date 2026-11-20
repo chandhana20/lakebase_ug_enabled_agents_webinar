@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # 🛠️ Build a Custom AI Agent on Databricks Apps — *Start Here*
 # MAGIC ### From Prompt to Production · Data + AI Summit 2026 · ~90 min

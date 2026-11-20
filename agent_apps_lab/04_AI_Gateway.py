@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # Module 4 · Unity AI Gateway — configure, deploy & observe
 # MAGIC
@@ -14,7 +18,7 @@
 # MAGIC
 # MAGIC ## What you'll do
 # MAGIC 1. **Configure the gateway** — tracing + rate limits (and add guardrails in the UI)
-# MAGIC 2. **Prepare** the gateway-routed app source
+# MAGIC 2. **Prepare** the gateway-routed app 
 # MAGIC 3. **Validate** the gateway connection
 # MAGIC 4. **Deploy** the governed app (`agent-apps-techmart-gw`)
 # MAGIC 5. **Test** it with sample questions
@@ -33,7 +37,7 @@
 
 # MAGIC %md
 # MAGIC ## 1 · Create & configure the gateway (UI)
-# MAGIC Do this in the console — left sidebar → **AI Gateway** (`/ml/ai-gateway`). **Run the cell below
+# MAGIC Do this in the console — left sidebar → **AI Gateway**.     **Run the cell below
 # MAGIC first**: it reads your app's `app.yaml` and prints the exact **catalog / schema / name** to use, so
 # MAGIC the gateway lives alongside your app's data. Then follow the UI steps.
 
@@ -506,7 +510,7 @@ ensure_sp_role(" (pre-deploy)")
 
 # COMMAND ----------
 
-DESIRED_SCOPES = ["sql", "vector-search"]
+DESIRED_SCOPES = ["sql", "vector-search", "genie"]  # [S4-GENIE] + genie: the copied agent includes genie_analytics
 
 
 def postgres_resource_is_correct(resource):
@@ -576,7 +580,7 @@ if not any(postgres_resource_is_correct(res) for res in app.get("resources") or 
     fail("Verifying the postgres resource after the app update", status, app)
 if set(app.get("user_api_scopes") or []) != set(DESIRED_SCOPES):
     fail("Verifying user_api_scopes after the app update", status, app)
-print("✅ postgres resource attached; user_api_scopes = ['sql', 'vector-search']")
+print(f"✅ postgres resource attached; user_api_scopes = {DESIRED_SCOPES}")  # [S4-GENIE]
 
 # COMMAND ----------
 
