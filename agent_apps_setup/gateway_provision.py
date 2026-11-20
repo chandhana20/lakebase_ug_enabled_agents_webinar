@@ -20,7 +20,7 @@
 # MAGIC
 # MAGIC **Two run configs (one notebook, widget-driven):**
 # MAGIC - **Vocareum (default):** `workshop_catalog=agent_apps_workshop`, `workshop_schema=shared`, `deploy_app2=true`
-# MAGIC - **n0czyh test:** override `workshop_catalog=serverless_stable_n0czyh_catalog`, `workshop_schema=agent_apps_workshop_shared`, `deploy_app2=false`
+# MAGIC - **staging test:** override `workshop_catalog=<your_workspace_catalog>`, `workshop_schema=<your_test_schema>`, `deploy_app2=false`
 # MAGIC   (workspace lacks CREATE CATALOG; app2 needs the full lab infra, so leave it off standalone).
 # MAGIC
 # MAGIC To **revert to Vocareum**, just clear the widget overrides — nothing is hardcoded to the test target.

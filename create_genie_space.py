@@ -6,7 +6,7 @@ token = dbutils.notebook.entry_point.getDbutils().notebook().getContext().apiTok
 H = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 BASE = f"https://{host}/api/2.0/genie/spaces"
 
-C = "serverless_stable_n0czyh_catalog"; S = "agent_apps_shared"
+C = "agent_apps_workshop"; S = "shared"
 h = lambda: uuid.uuid4().hex
 
 # reuse if present
