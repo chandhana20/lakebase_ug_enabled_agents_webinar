@@ -37,7 +37,7 @@ else:
     body = {
         "warehouse_id": "5cb862c0eba2e25a",
         "title": "TechMart Analytics",
-        "description": "Structured NL->SQL analytics over TechMart orders, products, and policies (agent_apps_shared).",
+        "description": "Structured NL->SQL analytics over TechMart orders, products, and policies (agent_apps_workshop.shared).",
         "parent_path": "/Workspace/Users/chandhana.padmanabhan@databricks.com/genie_spaces",
         "serialized_space": json.dumps(serialized),   # string whose content is an object
     }
