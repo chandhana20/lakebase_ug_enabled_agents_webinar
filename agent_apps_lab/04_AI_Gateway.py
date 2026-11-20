@@ -116,8 +116,7 @@ for p in cfg.get("service_policies", []):
 # MAGIC %md
 # MAGIC ### How setup built it (reference)
 # MAGIC You don't run this — setup did, as the service owner. It's here so you can see **exactly** how a
-# MAGIC governed model service is created with the UC Model Services API. (Full runnable version:
-# MAGIC `agent_apps_setup/gateway_provision`.)
+# MAGIC governed model service is created with the UC Model Services API — setup creates it the same way.
 # MAGIC
 # MAGIC ```python
 # MAGIC # 1) Create the service: primary gpt-5-4 (100%) + claude-haiku-5-5 fallback + inference table

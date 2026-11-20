@@ -30,7 +30,6 @@ agent_apps_lab/              # the participant lab
 agent_apps_setup/            # instructor / provisioning
   agent_apps_setup.py        # creates catalog/schema, tables, UC functions, VS index, warehouse
   guide_app/                 # lab guide companion app
-create_genie_space.py        # provisioner for the Genie space (used by 02_Add_Genie)
 ```
 
 ## Environment notes
