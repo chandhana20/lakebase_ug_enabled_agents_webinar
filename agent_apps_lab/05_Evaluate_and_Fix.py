@@ -71,7 +71,7 @@ def make_agent(instructions: str) -> Agent:
         name="TechMart Support",
         instructions=instructions,
         tools=[app.get_product_details, app.get_return_policy, app.get_order_status,
-               app.search_products, app.whoami],
+               app.search_products, app.whoami, app.genie_analytics],  # [S4-GENIE] + genie_analytics
         model=app.LLM_ENDPOINT,
     )
 

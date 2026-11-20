@@ -15,6 +15,7 @@ The ≡ JOURNAL lists past sessions (`GET /sessions`) to resume. Health at `GET 
 Deploy with the shipped `02_Deploy_App` notebook (Run All).
 """
 
+import asyncio  # [S4-GENIE] run the blocking Genie poll off the event loop
 import contextvars
 import json
 import logging
@@ -32,6 +33,7 @@ from agents import (
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementParameterListItem, StatementState
 from databricks_openai import AsyncDatabricksOpenAI  # FMAPI-aware OpenAI client (handles routing+auth)
+from genie_tool import genie_query  # [S4-GENIE] Genie analytics tool (OBO) — structured NL->SQL
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
@@ -68,6 +70,9 @@ logger = logging.getLogger("techmart-agent")
 
 # Per-request signed-in-user token (set by the FastAPI middleware from X-Forwarded-Access-Token).
 _user_token: contextvars.ContextVar[str | None] = contextvars.ContextVar("user_token", default=None)
+# [S4-GENIE] Chat session id for this request (set by /chat and /chat/stream) so each app chat
+# session keeps ONE Genie conversation and follow-ups keep Genie's context (see genie_tool.py).
+_session_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("session_id", default=None)
 
 
 def user_client() -> WorkspaceClient:
@@ -158,6 +163,23 @@ def whoami() -> str:
         return f"Could not resolve identity (OBO token missing?): {e}"
 
 
+# [S4-GENIE] Genie tool re-added 2026-11-01 (it was removed from this file on 2026-10-28).
+@function_tool
+async def genie_analytics(question: str) -> str:
+    """Answer structured/aggregation questions about TechMart orders, products, returns, support
+    tickets and customers — counts, totals, trends over time ("is it getting worse?"), rates,
+    comparisons between products or production lots, "how many", "which/most", and lists of
+    affected customers — via the student's Genie agent (NL->SQL), on-behalf-of the signed-in user.
+    Use this for anything that computes over rows; follow-ups in the same chat keep Genie's
+    context. Use search_products for unstructured doc questions and the lookup tools for a single
+    order or product. Returns Genie's answer, the SQL it ran, and result rows."""
+    # [S4-GENIE] async + to_thread so a slow Genie answer doesn't block the event loop
+    # (contextvars are copied, so the OBO token and chat session id still apply in the thread);
+    # passes the chat session id so genie_tool.py keeps one Genie conversation per session.
+    return await asyncio.to_thread(genie_query, user_client(), question,
+                                   _session_id.get() or "", _user_token.get() or "local")
+
+
 def build_agent() -> Agent:
     return Agent(
         name="TechMart Support",
@@ -167,9 +189,12 @@ def build_agent() -> Agent:
         instructions=(
             "You are TechMart's customer-support agent. Use get_product_details for product facts, "
             "search_products for semantic product questions, get_return_policy for store policies, "
-            "get_order_status for order/PII lookups. Be concise and accurate."
+            "get_order_status for order/PII lookups, and genie_analytics for structured analytics "
+            "(counts, totals, trends, 'how many'/'which most'). "  # [S4-GENIE] routing line (her Oct-28 wording)
+            "Be concise and accurate."
         ),
-        tools=[get_product_details, get_return_policy, get_order_status, search_products, whoami],
+        tools=[get_product_details, get_return_policy, get_order_status, search_products, whoami,
+               genie_analytics],  # [S4-GENIE] + genie_analytics
         model=LLM_ENDPOINT,
     )
 
@@ -273,6 +298,7 @@ async def me():
 
 @app.post("/chat")
 async def chat(req: ChatRequest):
+    _session_id.set(req.session_id)  # [S4-GENIE] one Genie conversation per chat session
     agent = build_agent()
     session = _memory_session(req.session_id) if req.session_id else None
     if session is not None:
@@ -318,6 +344,7 @@ async def chat_stream(req: ChatRequest):
     before the first event we silently retry memoryless; after, we surface an error (a silent
     retry would double-print text already on screen)."""
     async def gen():
+        _session_id.set(req.session_id)  # [S4-GENIE] one Genie conversation per chat session
         agent = build_agent()
         session = _memory_session(req.session_id) if req.session_id else None
         if session is not None:

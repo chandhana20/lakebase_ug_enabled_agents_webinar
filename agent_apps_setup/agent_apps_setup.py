@@ -5,7 +5,8 @@
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC # agent_apps_setup — workspace provisioning for "Hands on: Agent Apps Workshop"
+# MAGIC # agent_apps_setup — workspace provisioning for "App Developer · Session 4 — Agentic Apps with Genie + Unity AI Gateway"
+# MAGIC *`[S4-GENIE]` heading updated 2026-11-01 (was "Hands on: Agent Apps Workshop"). Zip file names are unchanged.*
 # MAGIC
 # MAGIC **Framework-native `workspace_setup` notebook** (the bricks paradigm). The DB Academy / Vocareum
 # MAGIC framework runs this once per shared lab workspace, as the **privileged setup identity**, on
@@ -20,12 +21,14 @@
 # MAGIC students (no per-user schemas). Provisions (idempotent):
 # MAGIC 1. Catalog `agent_apps_workshop` + `shared` schema
 # MAGIC 2. Source tables `products`, `orders`, `policies` (data embedded below — self-contained)
+# MAGIC    - 🆕 **2b `[S4-GENIE]`** support-analytics tables for Genie: `customers`, typed/expanded `orders`,
+# MAGIC      `returns`, `support_tickets` (planted battery-defect story)
 # MAGIC 3. `product_docs` (derived from products, CDF enabled for Vector Search)
 # MAGIC 4. 3 intentional quality **bugs** students discover and fix
 # MAGIC 5. Vector Search endpoint + `product_docs_vs` delta-sync index
 # MAGIC 6. The 3 **UC function tools** (`get_product_details`, `get_order_status`, `get_return_policy`)
 # MAGIC 7. Grants to `account users` (USE CATALOG / USE SCHEMA / SELECT / EXECUTE / CREATE SERVICE / CREATE TABLE)
-# MAGIC 8. Governance: UC column mask on `orders` PII (unmasked only for the admin group)
+# MAGIC 8. Governance: UC column mask on `orders` PII (unmasked only for the admin group) — `[S4-GENIE]` + `customers` PII
 # MAGIC 9. A shared **PRO serverless SQL warehouse** granted to all users (for the agent's OBO lookup)
 # MAGIC 10. A shared autoscaling **Lakebase** project (`agent-apps-memory`), `users` CAN MANAGE on it
 # MAGIC     (so each student's app attaches it as a `postgres` resource — SP memory, per-app schema),
@@ -37,6 +40,41 @@
 # MAGIC
 # MAGIC Ported from `setup/workspace_setup.py`; runs `spark.sql()` on UC-enabled serverless compute, so
 # MAGIC no warehouse discovery / SQL-Execution-API is needed for provisioning.
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 📝 Session 4 change log (vs upstream `databricks/tmm/agent_apps_workshop`)
+# MAGIC *Merged 2026-11-01 into Chandhana's workspace copy. Her own changes (Step 1 catalog try/except,
+# MAGIC Step 7 `CREATE SERVICE`/`CREATE TABLE` grants for Module 4) are kept as she wrote them and are untagged.*
+# MAGIC Every changed or new cell is tagged so you can search for it:
+# MAGIC
+# MAGIC | Tag | Meaning |
+# MAGIC |---|---|
+# MAGIC | **`[S4-GENIE]`** | Added for the Genie tool (support-analytics data the agent routes to Genie) |
+# MAGIC | **`[S4-FIX]`** | Fixes an upstream bug found while adding Genie (setup was not safe to re-run) |
+# MAGIC | **`[S4-PORT]`** | Lets setup run outside Vocareum (configurable names, optional guide app) |
+# MAGIC | **`[S4-NOTE]`** | Operational notes for whoever reuses this content (timing, moved dependencies) — no code change |
+# MAGIC
+# MAGIC | Where | Tag | Change |
+# MAGIC |---|---|---|
+# MAGIC | Config cell | `[S4-PORT]` | New widgets `gov_schema` (default `governance`) and `deploy_guide_app` (default `true`) |
+# MAGIC | Config cell | `[S4-GENIE]` | `PII_COLUMNS` is now per-table so the new `customers` table is masked too |
+# MAGIC | Step 1 | *(Chandhana)* | `CREATE CATALOG` wrapped in try/except so an existing catalog is reused |
+# MAGIC | Step 7 | *(Chandhana)* | `CREATE SERVICE` + `CREATE TABLE` grants so students can build the AI Gateway model service (Module 4) |
+# MAGIC | Step 2 | `[S4-GENIE]` | `orders` no longer loaded here as all-STRING CSV — built typed in Step 2b |
+# MAGIC | **Step 2b (new)** | `[S4-GENIE]` | Generates `customers`, `orders` (typed, expanded, `lot_code`), `returns`, `support_tickets` with the planted battery defect |
+# MAGIC | Config cell | `[S4-GENIE]` | `LAB_START_DATE` (`2026-12-02`) + blank `data_as_of` widget: a run within 3 days before the lab gets data ending the day before the lab; any other run gets data ending yesterday; a widget value overrides. Step 2b dates count backward from it |
+# MAGIC | Config cell | `[S4-PORT]` | `workshop_catalog` / `workshop_schema` defaults stay the Vocareum targets `agent_apps_workshop` / `shared` (Vocareum passes no widget values); must match `agent/app.yaml` + `GENIE_AGENT_SPEC.md` |
+# MAGIC | Step 2b | `[S4-GENIE]` | Prints a **Genie demo cheat sheet** (opener customer/order, trend, lots, counts) — values shift with `data_as_of` |
+# MAGIC | Step 4 | `[S4-FIX]` | Reset `product_docs` text before injecting Bugs 1–2 (re-runs used to stack the sentences) |
+# MAGIC | Step 5 | `[S4-FIX]` | Re-sync the existing VS index so it picks up `product_docs` changes |
+# MAGIC | Step 8 | `[S4-GENIE]` / `[S4-PORT]` | Masks applied per table (`orders` + `customers`); schema from the `gov_schema` widget |
+# MAGIC | Steps 1 + 7 | `[S4-NOTE]` | The catalog is invisible to every user except the setup identity for ~15 min, until Step 7's grants run |
+# MAGIC | Step 11 | `[S4-NOTE]` | Both skill sources this step downloads from have moved (only `mlflow-onboarding` installed on 2026-11-01) |
+# MAGIC | Step 12 | `[S4-PORT]` | Guide-app deploy skipped when `deploy_guide_app=false` |
+# MAGIC
+# MAGIC Genie agent spec + student flow: `agent_apps_lab/GENIE_AGENT_SPEC.md` and `02_Add_Genie` (Module 2).
 
 # COMMAND ----------
 
@@ -53,10 +91,24 @@ import time
 # defaults so the notebook is also runnable interactively (falls back to notebook auth).
 dbutils.widgets.text("host", "", "Workspace URL (injected)")
 dbutils.widgets.text("token", "", "Admin token (injected)")
+# [S4-PORT] Vocareum runs this notebook with NO widget values, so these defaults are what every lab
+# workspace gets. They must match agent/app.yaml (WORKSHOP_CATALOG/SCHEMA) and GENIE_AGENT_SPEC.md.
+# (On an FEVM without CREATE CATALOG, type an existing catalog/schema here AND set the same two
+# values in agent/app.yaml + the spec — staging only; never export those edits to Vocareum.)
 dbutils.widgets.text("workshop_catalog", "agent_apps_workshop", "Workshop catalog")
 dbutils.widgets.text("workshop_schema", "shared", "Shared schema")
 dbutils.widgets.text("vs_endpoint", "agent-apps-vs", "Vector Search endpoint")
 dbutils.widgets.text("admin_group", "admins", "Admin group (unmasked PII)")
+# [S4-PORT] two new widgets: mask-function schema name, and whether to deploy the guide app
+dbutils.widgets.text("gov_schema", "governance", "Governance schema (mask fn)")
+dbutils.widgets.dropdown("deploy_guide_app", "true", ["true", "false"], "Deploy lab-guide app")
+# [S4-GENIE] Support-data date. Leave the widget BLANK (Vocareum can't pass values) and set
+# LAB_START_DATE once per delivery: a run within LAB_PREP_WINDOW_DAYS before the lab (or on lab day)
+# gets data ending the day BEFORE the lab; any other run gets data ending yesterday. A value typed
+# into the widget overrides both (YYYY-MM-DD).
+LAB_START_DATE = "2026-12-02"
+LAB_PREP_WINDOW_DAYS = 3
+dbutils.widgets.text("data_as_of", "", "Support data as-of date (YYYY-MM-DD; blank = auto)")
 
 HOST = dbutils.widgets.get("host").strip()
 TOKEN = dbutils.widgets.get("token").strip()
@@ -64,6 +116,8 @@ CATALOG = dbutils.widgets.get("workshop_catalog").strip()
 SCHEMA = dbutils.widgets.get("workshop_schema").strip()
 VS_ENDPOINT = dbutils.widgets.get("vs_endpoint").strip()
 ADMIN_GROUP = dbutils.widgets.get("admin_group").strip()
+GOV_SCHEMA = dbutils.widgets.get("gov_schema").strip()  # [S4-PORT] was hardcoded "governance" in Step 8
+DEPLOY_GUIDE_APP = dbutils.widgets.get("deploy_guide_app") == "true"
 
 # Workspace-local group for resource-level permission APIs (warehouses, workspace ACLs). Use the
 # built-in workspace `users` group — NOT `account users`: the account group resolves for UC SQL
@@ -72,8 +126,10 @@ ADMIN_GROUP = dbutils.widgets.get("admin_group").strip()
 # (The framework's own warehouse/VS grants use `users` too.)
 ALL_USERS_GROUP = "users"
 
-# Columns in `orders` that contain customer PII and get masked for non-admins
-PII_COLUMNS = ["customer_email", "shipping_address"]
+# Columns that contain customer PII and get masked for non-admins.
+# [S4-GENIE] was a flat list for `orders` only; now per-table so `customers` is masked too.
+PII_COLUMNS = {"orders": ["customer_email", "shipping_address"],
+               "customers": ["email", "shipping_address"]}
 
 from databricks.sdk import WorkspaceClient
 
@@ -151,7 +207,16 @@ price_match_policy,"TechMart will match the price of any identical in-stock item
 
 # COMMAND ----------
 
-# MAGIC %md ## Step 1 — Catalog & schema
+# MAGIC %md
+# MAGIC ## Step 1 — Catalog & schema
+# MAGIC > ⏱️ **`[S4-NOTE]` The catalog is NOT visible to anyone yet.** It is created here, owned by the
+# MAGIC > setup identity (the Vocareum service principal), but `account users` only gets `USE CATALOG` /
+# MAGIC > `SELECT` in **Step 7** — after Steps 2–6, including Step 5's wait of up to ~10 min for the Vector
+# MAGIC > Search index. For roughly the first **15 minutes** of a provision, students *and workspace admins*
+# MAGIC > see no `agent_apps_workshop` catalog in Catalog Explorer (admins aren't metastore admins), even
+# MAGIC > though the job log shows data being created. **Wait for the setup job to reach Succeeded before
+# MAGIC > testing**, or pre-provision workspaces ahead of the session (Session 4 provisions on Dec 1 for a
+# MAGIC > Dec 2 lab). Observed 2026-11-01 on a Vocareum test workspace.
 
 # COMMAND ----------
 
@@ -195,8 +260,326 @@ def load_table(table, csv_text):
 
 
 load_table("products", PRODUCTS_CSV)
-load_table("orders", ORDERS_CSV)
 load_table("policies", POLICIES_CSV)
+# [S4-GENIE] `orders` removed from this list — it is built (typed, expanded) in Step 2b from
+# ORDERS_CSV + generated rows. products/policies are unchanged.
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 🆕 Step 2b — Support-analytics data for the Genie tool `[S4-GENIE]`
+# MAGIC *New cell (two cells: this description + the generator below).*
+# MAGIC
+# MAGIC **Tables:** `customers`, `orders`, `returns`, `support_tickets`.
+# MAGIC Typed tables that Genie answers aggregate questions over (counts, trends, rates, comparisons) —
+# MAGIC the questions the point-lookup UC functions can't. Generated deterministically (fixed seed, fixed
+# MAGIC `DATA_AS_OF` date) so every workspace gets identical numbers. The 20 original `ORDERS_CSV` rows
+# MAGIC (ORD-10001..10020) are kept verbatim so the UC functions, Module 3/4 prompts and evals still work.
+# MAGIC
+# MAGIC **Planted Genie story — a growing battery defect:** AudioMax Sport Earbuds (P006) units from
+# MAGIC production lots `P006-L2603` onward (a supplier change in March 2026) fail battery at 12% and
+# MAGIC worsen ~6 pts per lot (vs a ~1.5% baseline). Battery tickets climb month over month from May 2026; a share turn into
+# MAGIC refunds, and a few mention overheating (High priority). Similar earbuds (P020) and P005 stay at
+# MAGIC baseline, so the defect is specific to one product and one lot range. The marketing doc still
+# MAGIC promises an "8-hour battery" — Vector Search alone will never surface the problem.
+
+# COMMAND ----------
+
+# [S4-GENIE] NEW CELL — generates customers / orders / returns / support_tickets (see markdown above).
+import random
+from datetime import date, timedelta
+from decimal import Decimal
+
+from pyspark.sql.types import DateType, DecimalType, IntegerType
+
+# All generated dates count BACKWARD from DATA_AS_OF (the `data_as_of` widget: the day before the
+# lab; blank = run date - 1). Same seed + same window length = the same story whatever the date —
+# only the calendar labels (months, lot codes) shift.
+_as_of = dbutils.widgets.get("data_as_of").strip()
+_lab_start = date.fromisoformat(LAB_START_DATE)
+_today = date.today()  # serverless clock is UTC
+if _as_of:
+    DATA_AS_OF, _why = date.fromisoformat(_as_of), "data_as_of widget"
+elif _lab_start - timedelta(days=LAB_PREP_WINDOW_DAYS) <= _today <= _lab_start:
+    DATA_AS_OF, _why = _lab_start - timedelta(days=1), f"pre-provisioning for the {LAB_START_DATE} lab"
+else:
+    DATA_AS_OF, _why = _today - timedelta(days=1), "yesterday (outside the lab prep window)"
+print(f"  DATA_AS_OF = {DATA_AS_OF}  ({_why})")
+WINDOW_DAYS = 652                  # ~21 months of order history ending on DATA_AS_OF
+GEN_START = DATA_AS_OF - timedelta(days=WINDOW_DAYS)
+DEFECT_PRODUCT = "P006"            # AudioMax Sport Earbuds
+
+
+def _months_back(d, n):
+    y, m = divmod(d.year * 12 + d.month - 1 - n, 12)
+    return y, m + 1
+
+
+DEFECT_FIRST_LOT = _months_back(DATA_AS_OF, 7)   # supplier change: lots from 7 months back are bad
+DISCONTINUED_LAST_SALE = DATA_AS_OF - timedelta(days=380)
+print(f"  Support data window: {GEN_START} .. {DATA_AS_OF}  |  first defective lot: "
+      f"{DEFECT_PRODUCT}-L{DEFECT_FIRST_LOT[0] % 100:02d}{DEFECT_FIRST_LOT[1]:02d}")
+
+def _lot_month(d):
+    # Units ship from the previous month's production lot.
+    first = d.replace(day=1) - timedelta(days=1)
+    return first.year, first.month
+
+def _lot_code(pid, d):
+    y, m = _lot_month(d)
+    return f"{pid}-L{y % 100:02d}{m:02d}"
+
+
+def build_support_data():
+    rng = random.Random(20261202)
+    products = {r["product_id"]: r for r in csv.DictReader(io.StringIO(PRODUCTS_CSV.strip()))}
+    seed_orders = list(csv.DictReader(io.StringIO(ORDERS_CSV.strip())))
+
+    # ---- customers: the 18 seed customers (from ORDERS_CSV) + generated ones ----
+    states = [("Austin", "TX", "South"), ("Dallas", "TX", "South"), ("Atlanta", "GA", "South"),
+              ("Miami", "FL", "South"), ("Nashville", "TN", "South"), ("Charlotte", "NC", "South"),
+              ("Denver", "CO", "West"), ("Seattle", "WA", "West"), ("Portland", "OR", "West"),
+              ("Phoenix", "AZ", "West"), ("San Diego", "CA", "West"), ("San Jose", "CA", "West"),
+              ("Chicago", "IL", "Central"), ("Minneapolis", "MN", "Central"), ("Columbus", "OH", "Central"),
+              ("Indianapolis", "IN", "Central"), ("Louisville", "KY", "Central"), ("Kansas City", "MO", "Central"),
+              ("Boston", "MA", "East"), ("Philadelphia", "PA", "East"), ("New York", "NY", "East"),
+              ("Baltimore", "MD", "East"), ("Pittsburgh", "PA", "East"), ("Hartford", "CT", "East")]
+    region_of = {st: rg for _, st, rg in states}
+    firsts = ["Ava", "Ben", "Chloe", "Dan", "Ella", "Finn", "Gia", "Hugo", "Isla", "Jon", "Kai", "Lena",
+              "Max", "Nora", "Owen", "Pia", "Ray", "Sara", "Theo", "Uma", "Vic", "Wes", "Xena", "Yara", "Zane"]
+    lasts = ["Adams", "Baker", "Chen", "Diaz", "Evans", "Fox", "Gupta", "Hill", "Ito", "Jones", "Khan",
+             "Lopez", "Meyer", "Nguyen", "Ortiz", "Patel", "Reed", "Silva", "Tran", "Vogel", "Wong", "Young"]
+    streets = ["Main St", "Oak Ave", "Pine Rd", "Elm St", "Maple Dr", "Cedar Ln", "Birch Blvd", "Lake Rd"]
+    tiers = ["Bronze"] * 50 + ["Silver"] * 30 + ["Gold"] * 15 + ["Platinum"] * 5
+
+    customers = {}
+    for o in seed_orders:
+        cid = o["customer_id"]
+        if cid in customers:
+            continue
+        first, last = (p.capitalize() for p in o["customer_email"].split("@")[0].split("."))
+        st = o["shipping_address"].split(",")[-1].split()[-2]  # "Austin TX 78701" -> TX
+        customers[cid] = dict(customer_id=cid, first_name=first, last_name=last,
+                              email=o["customer_email"], shipping_address=o["shipping_address"],
+                              state=st, region=region_of.get(st, "Central"),
+                              loyalty_tier=rng.choice(tiers),
+                              signup_date=date(2023, rng.randint(1, 12), rng.randint(1, 28)))
+    for n in range(len(customers) + 1, 301):
+        cid = f"CUST-{n:03d}"
+        first, last = rng.choice(firsts), rng.choice(lasts)
+        city, st, rg = rng.choice(states)
+        customers[cid] = dict(customer_id=cid, first_name=first, last_name=last,
+                              email=f"{first.lower()}.{last.lower()}{n}@email.com",
+                              shipping_address=f"{rng.randint(100, 9999)} {rng.choice(streets)}, {city} {st}",
+                              state=st, region=rg, loyalty_tier=rng.choice(tiers),
+                              signup_date=date(2023, 1, 1) + timedelta(days=rng.randint(0, 900)))
+    cust_ids = list(customers)
+
+    # ---- orders: seed rows verbatim + generated 2025-01-01 .. DATA_AS_OF ----
+    # Earbuds/headphones are popular so the defect has enough volume to show a clear trend.
+    weights = {pid: 3 for pid in products}
+    weights.update({"P006": 14, "P020": 10, "P005": 6, "P015": 6, "P018": 6, "P011": 5})
+    orders = []
+    for o in seed_orders:
+        od = date.fromisoformat(o["order_date"])
+        orders.append(dict(order_id=o["order_id"], customer_id=o["customer_id"],
+                           customer_email=o["customer_email"], product_id=o["product_id"],
+                           product_name=o["product_name"], order_date=od,
+                           delivery_date=od + timedelta(days=5) if o["status"] == "Delivered" else None,
+                           status=o["status"], shipping_address=o["shipping_address"],
+                           quantity=int(o["quantity"]), unit_price=Decimal(o["unit_price"]),
+                           total_price=Decimal(o["total_price"]), lot_code=_lot_code(o["product_id"], od)))
+    seq = 10021
+    d = GEN_START
+    while d <= DATA_AS_OF:
+        months_in = (d.year - GEN_START.year) * 12 + d.month - 1
+        for _ in range(rng.randint(6, 9) + months_in // 6):   # gentle growth
+            sellable = [p for p in products
+                        if products[p]["availability"] != "Discontinued" or d <= DISCONTINUED_LAST_SALE]
+            pid = rng.choices(sellable, weights=[weights[p] for p in sellable])[0]
+            c = customers[rng.choice(cust_ids)]
+            qty = 2 if rng.random() < 0.08 else 1
+            price = Decimal(products[pid]["price"])
+            age = (DATA_AS_OF - d).days
+            status = "Delivered" if age > 7 else ("Shipped" if age > 2 else "Processing")
+            orders.append(dict(order_id=f"ORD-{seq}", customer_id=c["customer_id"],
+                               customer_email=c["email"], product_id=pid,
+                               product_name=products[pid]["product_name"], order_date=d,
+                               delivery_date=d + timedelta(days=rng.randint(3, 7)) if status == "Delivered" else None,
+                               status=status, shipping_address=c["shipping_address"], quantity=qty,
+                               unit_price=price, total_price=price * qty, lot_code=_lot_code(pid, d)))
+            seq += 1
+        d += timedelta(days=1)
+
+    # ---- support_tickets + returns ----
+    battery_msgs = ["Earbuds only last about 2 hours on a full charge",
+                    "Left earbud will not hold a charge",
+                    "Charging case drains completely overnight",
+                    "Battery drops from 100% to 20% in under an hour",
+                    "Earbuds stopped charging after 3 weeks"]
+    overheat_msgs = ["Charging case gets hot to the touch while charging",
+                     "Earbud felt hot and smelled like burning plastic"]
+    other_cats = {
+        "Shipping": ["Package arrived late", "Tracking number not updating", "Box arrived damaged"],
+        "Setup": ["Cannot pair with my phone", "Need help with first-time setup"],
+        "Billing": ["Charged twice for one order", "Promo code was not applied"],
+        "Connectivity": ["Bluetooth keeps disconnecting", "Wi-Fi drops every few minutes"],
+        "Returns": ["How do I start a return?", "Where is my refund?"],
+    }
+    other_reasons = ["Changed mind", "Defective - other", "Damaged in shipping", "Not as described", "Wrong item"]
+    tickets, returns = [], []
+    tseq, rseq = 50001, 70001
+    for o in orders:
+        if o["delivery_date"] is None:
+            continue
+        pid, deliv = o["product_id"], o["delivery_date"]
+        ly, lm = _lot_month(o["order_date"])
+        p_battery = 0.0
+        if pid == DEFECT_PRODUCT:
+            k = (ly - DEFECT_FIRST_LOT[0]) * 12 + lm - DEFECT_FIRST_LOT[1]   # lots since the change
+            p_battery = min(0.12 + 0.06 * k, 0.45) if k >= 0 else 0.015      # worsens lot by lot
+        elif pid in ("P020", "P005"):
+            p_battery = 0.015
+        if p_battery and rng.random() < p_battery:
+            created = deliv + timedelta(days=rng.randint(5, 30))
+            if created <= DATA_AS_OF:
+                hot = pid == DEFECT_PRODUCT and rng.random() < 0.10
+                tickets.append(dict(ticket_id=f"TCK-{tseq}", customer_id=o["customer_id"],
+                                    order_id=o["order_id"], product_id=pid, created_date=created,
+                                    channel=rng.choice(["Chat", "Chat", "Email", "Phone"]),
+                                    category="Battery", priority="High" if hot else rng.choice(["Medium", "Low"]),
+                                    status="Open" if (DATA_AS_OF - created).days < 7 else "Resolved",
+                                    resolution_hours=None if (DATA_AS_OF - created).days < 7 else rng.randint(4, 72),
+                                    csat=rng.choice([1, 1, 2, 2, 3]),
+                                    summary=rng.choice(overheat_msgs if hot else battery_msgs)))
+                tseq += 1
+                if rng.random() < 0.55:
+                    rd = created + timedelta(days=rng.randint(2, 10))
+                    if rd <= DATA_AS_OF:
+                        returns.append(dict(return_id=f"RET-{rseq}", order_id=o["order_id"],
+                                            customer_id=o["customer_id"], product_id=pid, return_date=rd,
+                                            reason="Battery", refund_amount=o["total_price"],
+                                            status="Refunded" if (DATA_AS_OF - rd).days > 5 else "Pending"))
+                        rseq += 1
+                continue
+        if rng.random() < 0.06:
+            cat = rng.choice(list(other_cats))
+            created = deliv + timedelta(days=rng.randint(0, 30))
+            if created <= DATA_AS_OF:
+                tickets.append(dict(ticket_id=f"TCK-{tseq}", customer_id=o["customer_id"],
+                                    order_id=o["order_id"], product_id=pid, created_date=created,
+                                    channel=rng.choice(["Chat", "Email", "Phone"]), category=cat,
+                                    priority=rng.choice(["Low", "Low", "Medium"]),
+                                    status="Open" if (DATA_AS_OF - created).days < 5 else "Resolved",
+                                    resolution_hours=None if (DATA_AS_OF - created).days < 5 else rng.randint(1, 48),
+                                    csat=rng.choice([3, 4, 4, 5, 5]), summary=rng.choice(other_cats[cat])))
+                tseq += 1
+        if rng.random() < 0.04:
+            rd = deliv + timedelta(days=rng.randint(3, 40))
+            if rd <= DATA_AS_OF:
+                returns.append(dict(return_id=f"RET-{rseq}", order_id=o["order_id"],
+                                    customer_id=o["customer_id"], product_id=pid, return_date=rd,
+                                    reason=rng.choice(other_reasons), refund_amount=o["total_price"],
+                                    status=rng.choice(["Refunded", "Refunded", "Refunded", "Denied"])))
+                rseq += 1
+    return list(customers.values()), orders, returns, tickets
+
+
+S, D, I, M = StringType(), DateType(), IntegerType(), DecimalType(10, 2)
+SUPPORT_SCHEMAS = {
+    "customers": [("customer_id", S), ("first_name", S), ("last_name", S), ("email", S),
+                  ("shipping_address", S), ("state", S), ("region", S), ("loyalty_tier", S),
+                  ("signup_date", D)],
+    "orders": [("order_id", S), ("customer_id", S), ("customer_email", S), ("product_id", S),
+               ("product_name", S), ("order_date", D), ("delivery_date", D), ("status", S),
+               ("shipping_address", S), ("quantity", I), ("unit_price", M), ("total_price", M),
+               ("lot_code", S)],
+    "returns": [("return_id", S), ("order_id", S), ("customer_id", S), ("product_id", S),
+                ("return_date", D), ("reason", S), ("refund_amount", M), ("status", S)],
+    "support_tickets": [("ticket_id", S), ("customer_id", S), ("order_id", S), ("product_id", S),
+                        ("created_date", D), ("channel", S), ("category", S), ("priority", S),
+                        ("status", S), ("resolution_hours", I), ("csat", I), ("summary", S)],
+}
+SUPPORT_COMMENTS = {
+    "customers": "TechMart customers: loyalty tier, region, signup date. email/shipping_address are PII (column-masked).",
+    "orders": "One row per order (single product per order). lot_code = production lot the unit shipped from, e.g. P006-L2603 = made March 2026. customer_email/shipping_address are PII (column-masked).",
+    "returns": "Product returns and refunds. reason is a fixed code (Battery, Changed mind, Defective - other, Damaged in shipping, Not as described, Wrong item).",
+    "support_tickets": "Customer support tickets. category is a fixed code (Battery, Shipping, Setup, Billing, Connectivity, Returns). csat is 1-5 (null if open).",
+}
+
+# Rebuild when missing, still the legacy all-STRING 20-row `orders`, or generated for a different
+# DATA_AS_OF (recorded as a table property on `orders`).
+_needs_build = not all(spark.catalog.tableExists(f"{CATALOG}.{SCHEMA}.{t}") for t in SUPPORT_SCHEMAS)
+if not _needs_build:
+    _props = {r["key"]: r["value"] for r in spark.sql(f"SHOW TBLPROPERTIES {_fqn('orders')}").collect()}
+    _needs_build = _props.get("techmart.data_as_of") != DATA_AS_OF.isoformat()
+if _needs_build:
+    rows_by_table = dict(zip(SUPPORT_SCHEMAS, build_support_data()))
+    for t, cols in SUPPORT_SCHEMAS.items():
+        schema = StructType([StructField(c, typ, True) for c, typ in cols])
+        df = spark.createDataFrame([tuple(r[c] for c, _ in cols) for r in rows_by_table[t]], schema)
+        spark.sql(f"DROP TABLE IF EXISTS {_fqn(t)}")   # also drops any column masks; Step 8 re-applies
+        df.write.saveAsTable(f"{CATALOG}.{SCHEMA}.{t}")
+        spark.sql(f"COMMENT ON TABLE {_fqn(t)} IS '{SUPPORT_COMMENTS[t]}'")
+        print(f"  {t:<16} loaded {df.count()} rows")
+    spark.sql(f"ALTER TABLE {_fqn('orders')} SET TBLPROPERTIES ('techmart.data_as_of' = '{DATA_AS_OF.isoformat()}')")
+else:
+    print(f"  support-analytics tables already built for {DATA_AS_OF} — skipping")
+
+# ---- Demo cheat sheet: the values the storyline uses (they shift with DATA_AS_OF) ----
+_first_lot = f"{DEFECT_PRODUCT}-L{DEFECT_FIRST_LOT[0] % 100:02d}{DEFECT_FIRST_LOT[1]:02d}"
+_opener = spark.sql(f"""
+    SELECT t.ticket_id, t.order_id, t.created_date, t.summary, o.order_date, o.lot_code,
+           c.first_name, c.last_name, c.loyalty_tier
+    FROM {_fqn('support_tickets')} t
+    JOIN {_fqn('orders')} o USING (order_id)
+    JOIN {_fqn('customers')} c ON c.customer_id = t.customer_id
+    WHERE t.product_id = '{DEFECT_PRODUCT}' AND t.priority = 'High'
+    ORDER BY t.created_date DESC LIMIT 1
+""").collect()[0]
+_monthly = spark.sql(f"""
+    SELECT date_format(created_date, 'yyyy-MM') AS m, count(*) AS n FROM {_fqn('support_tickets')}
+    WHERE product_id = '{DEFECT_PRODUCT}' AND category = 'Battery'
+      AND created_date > add_months(DATE'{DATA_AS_OF}', -8)
+    GROUP BY 1 ORDER BY 1
+""").collect()
+_rates = spark.sql(f"""
+    SELECT o.product_name, round(100 * count(t.ticket_id) / sum(o.quantity), 1) AS per_100
+    FROM {_fqn('orders')} o
+    LEFT JOIN {_fqn('support_tickets')} t ON t.order_id = o.order_id AND t.category = 'Battery'
+    WHERE o.product_id IN ('P005', 'P006', 'P020') AND right(o.lot_code, 4) >= right('{_first_lot}', 4)
+    GROUP BY 1 ORDER BY 2 DESC
+""").collect()
+_lots = spark.sql(f"""
+    SELECT o.lot_code, round(100 * count(t.ticket_id) / count(*)) AS pct FROM {_fqn('orders')} o
+    LEFT JOIN {_fqn('support_tickets')} t ON t.order_id = o.order_id AND t.category = 'Battery'
+    WHERE o.product_id = '{DEFECT_PRODUCT}' AND o.order_date > add_months(DATE'{DATA_AS_OF}', -11)
+    GROUP BY 1 ORDER BY 1
+""").collect()
+_hot = spark.sql(f"SELECT count(*) AS n FROM {_fqn('support_tickets')} "
+                 f"WHERE product_id = '{DEFECT_PRODUCT}' AND priority = 'High'").collect()[0]["n"]
+_refunds = spark.sql(f"""
+    SELECT count(*) AS n, sum(refund_amount) AS amt FROM {_fqn('returns')}
+    WHERE product_id = '{DEFECT_PRODUCT}' AND reason = 'Battery' AND return_date >= add_months(DATE'{DATA_AS_OF}', -6)
+""").collect()[0]
+_outreach = spark.sql(f"""
+    SELECT count(DISTINCT o.customer_id) AS n FROM {_fqn('orders')} o
+    WHERE o.product_id = '{DEFECT_PRODUCT}' AND o.lot_code >= '{_first_lot}'
+      AND NOT EXISTS (SELECT 1 FROM {_fqn('support_tickets')} t WHERE t.order_id = o.order_id)
+""").collect()[0]["n"]
+DEMO_OPENER = (f"{_opener['first_name']} {_opener['last_name']} ({_opener['loyalty_tier']}), "
+               f"order {_opener['order_id']}, ticket {_opener['ticket_id']}: \"{_opener['summary']}\"")
+print()
+print("  ==== GENIE DEMO CHEAT SHEET (data as of", DATA_AS_OF, ") ====")
+print(f"  Opener:        {DEMO_OPENER}")
+print(f"                 ordered {_opener['order_date']}, lot {_opener['lot_code']}, ticket {_opener['created_date']}")
+print(f"  Battery tickets/month ({DEFECT_PRODUCT}): " + ", ".join(f"{r['m']}={r['n']}" for r in _monthly)
+      + "  (last month is month-to-date)")
+print(f"  First bad lot: {_first_lot}  |  lot failure %: " + ", ".join(f"{r['lot_code'][-4:]}={int(r['pct'])}%" for r in _lots))
+print("  Battery tickets per 100 units since first bad lot: " + ", ".join(f"{r['product_name']}={r['per_100']}" for r in _rates))
+print(f"  Overheating (High priority) tickets: {_hot}")
+print(f"  Battery refunds, last 6 months: {_refunds['n']} (${_refunds['amt']})")
+print(f"  Affected-lot buyers with no ticket yet: {_outreach}")
 
 # COMMAND ----------
 
@@ -240,6 +623,19 @@ else:
 
 docs_t = _fqn("product_docs")
 pol_t = _fqn("policies")
+
+# [S4-FIX] Reset every doc to its clean, generated text first so re-running setup never stacks the
+# injected sentences (Bugs 1 and 2 append text — without this reset, each run duplicates them).
+spark.sql(f"""
+    MERGE INTO {docs_t} d
+    USING {_fqn('products')} p ON d.product_id = p.product_id
+    WHEN MATCHED THEN UPDATE SET d.indexed_doc = CONCAT(
+        p.product_name, ' | Category: ', p.category,
+        ' | Price: $', p.price,
+        ' | Availability: ', p.availability,
+        ' | Warranty: ', p.warranty_years, ' year(s). ',
+        p.description)
+""")
 
 # BUG 1: discontinued products labelled as available
 disc = spark.sql(f"""
@@ -349,6 +745,14 @@ except Exception as e:
         index_exists = True
         print("  VS index exists (SDK attribute quirk) — skipping create")
 
+if index_exists:
+    # [S4-FIX] TRIGGERED pipeline: re-sync so the index picks up any product_docs changes from Step 4.
+    try:
+        w.vector_search_indexes.sync_index(index_name=index_name)
+        print("  VS index sync triggered (picks up any product_docs changes)")
+    except Exception as e:
+        print(f"  VS index sync not triggered (non-fatal): {e}")
+
 if not index_exists:
     w.vector_search_indexes.create_index(
         name=index_name,
@@ -445,7 +849,14 @@ print("  Created UC function tools: get_product_details, get_order_status, get_r
 
 # COMMAND ----------
 
-# MAGIC %md ## Step 7 — Grants to `account users`
+# MAGIC %md
+# MAGIC ## Step 7 — Grants to `account users`
+# MAGIC > `[S4-GW]` v2 pre-creates ONE shared model service (Step 13), so `CREATE SERVICE` is no
+# MAGIC > longer required for the lab — the grant below is kept only for the optional 'build your
+# MAGIC > own service' appendix in Module 4.
+# MAGIC > ⏱️ **`[S4-NOTE]` This is the moment the catalog becomes visible to students and admins** (see the
+# MAGIC > Step 1 note). If you ever need it visible sooner, move this cell to right after Step 1 — the
+# MAGIC > schema-level grants (`SELECT`, `EXECUTE`, …) also cover tables and functions created later.
 
 # COMMAND ----------
 
@@ -477,7 +888,7 @@ print("  Permissions granted.")
 
 # COMMAND ----------
 
-GOV_SCHEMA = "governance"
+# [S4-PORT] GOV_SCHEMA now comes from the `gov_schema` widget (was hardcoded "governance").
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS `{CATALOG}`.`{GOV_SCHEMA}`")
 mask_fn = f"`{CATALOG}`.`{GOV_SCHEMA}`.`mask_pii`"
 spark.sql(f"""
@@ -501,16 +912,17 @@ for stmt in [
     except Exception as e:
         print(f"  Grant skipped (non-fatal): {e}")
 
-orders_t = _fqn("orders")
-for col in PII_COLUMNS:
-    try:
-        spark.sql(f"ALTER TABLE {orders_t} ALTER COLUMN `{col}` SET MASK {mask_fn}")
-        print(f"  Applied mask to orders.{col}")
-    except Exception as e:
-        if "already" in str(e).lower() or "mask" in str(e).lower():
-            print(f"  Mask on orders.{col} already applied — skipping")
-        else:
-            print(f"  Could not apply mask to orders.{col}: {e}")
+# [S4-GENIE] loop over every PII table (orders + customers); upstream masked orders only.
+for tbl, cols in PII_COLUMNS.items():
+    for col in cols:
+        try:
+            spark.sql(f"ALTER TABLE {_fqn(tbl)} ALTER COLUMN `{col}` SET MASK {mask_fn}")
+            print(f"  Applied mask to {tbl}.{col}")
+        except Exception as e:
+            if "already" in str(e).lower() or "mask" in str(e).lower():
+                print(f"  Mask on {tbl}.{col} already applied — skipping")
+            else:
+                print(f"  Could not apply mask to {tbl}.{col}: {e}")
 
 print(f"  Governance configured: orders PII masked for non-'{ADMIN_GROUP}' identities.")
 
@@ -687,6 +1099,17 @@ except Exception as e:
 # MAGIC `databricks-bundles`, `databricks-model-serving`, `databricks-vector-search`) and evaluate it in
 # MAGIC Module 5 (`agent-evaluation`). Inlined from the FE `mcp-ai-dev-kit` app's `_distribute_skills()`
 # MAGIC (uses `import_(format=RAW)` — AUTO fails under `.assistant/`). Best-effort; non-fatal.
+# MAGIC
+# MAGIC > ⚠️ **`[S4-NOTE]` Both download sources have moved — this step now installs almost nothing.**
+# MAGIC > - `databricks-solutions/ai-dev-kit` removed its `databricks-skills/` folder in **July 2026**; the
+# MAGIC >   skills now ship as official **Databricks AI Tools** (`databricks aitools install`, source repo
+# MAGIC >   `databricks/databricks-agent-skills`). So 0 AI Dev Kit skills install.
+# MAGIC > - `mlflow/skills` returned **404** for `agent-evaluation`, `instrumenting-with-mlflow-tracing`,
+# MAGIC >   `analyze-mlflow-trace`, `retrieving-mlflow-traces` on 2026-11-01; only `mlflow-onboarding` installed.
+# MAGIC > The lab still works: `03_Deploy_App` deploys without skills and `05_Evaluate_and_Fix` is a
+# MAGIC > ready-to-run notebook. Genie Code also ships much of this knowledge built in. Before reusing this
+# MAGIC > content, either repoint this cell at the new sources or drop it and any lab text that tells
+# MAGIC > students to explore preloaded skills.
 
 # COMMAND ----------
 
@@ -839,6 +1262,8 @@ else:
 GUIDE_APP_NAME = "agent-lab-guide"
 guide_app_url = None
 try:
+    if not DEPLOY_GUIDE_APP:  # [S4-PORT] optional guide app
+        raise RuntimeError("skipped (deploy_guide_app=false)")
     # The guide_app folder sits next to THIS notebook (shipped in the setup zip).
     _nb_path = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
     _setup_dir = "/Workspace" + "/".join(_nb_path.split("/")[:-1])
@@ -938,6 +1363,433 @@ except Exception as e:
 
 # COMMAND ----------
 
+# MAGIC %md
+# MAGIC ## Step 13 — Shared Unity AI Gateway model service `[S4-GW]`
+# MAGIC **v2 change.** ONE governed model service `techmart_gw`, created here and shared by every
+# MAGIC student, replaces each student building their own in Module 4. Primary `gpt-5-4` +
+# MAGIC `claude-haiku-5-5` fallback, an inference table, and two guardrails (PII masking +
+# MAGIC unsafe-content LLM judge — **no rate limit**). Idempotent; reuses the config's `CATALOG`/`SCHEMA`/`w`.
+# MAGIC
+# MAGIC > `[S4-NOTE]` Service-policy edits propagate in ~30–60s — the smoke test below allows for that.
+
+# COMMAND ----------
+
+import json
+import re
+import requests
+from databricks.sdk.errors import NotFound
+from databricks.sdk.service import catalog as _cat
+
+# Gateway widgets — Vocareum defaults; nothing hardcoded to a test target.
+dbutils.widgets.text("gw_service_name", "techmart_gw", "GW: model service name")
+dbutils.widgets.text("gw_primary_model", "system.ai.databricks-gpt-5-4", "GW: primary model")
+dbutils.widgets.text("gw_fallback_model", "system.ai.databricks-claude-haiku-5-5", "GW: fallback model")
+dbutils.widgets.text("gw_judge_model", "system.ai.gpt-5-4-mini", "GW: unsafe-content judge")
+dbutils.widgets.dropdown("deploy_gateway_app", "true", ["true", "false"], "GW: pre-deploy app2")
+dbutils.widgets.text("lab_dir_name", "agent_apps_lab", "GW: lab folder (app2 source)")
+
+GW_SERVICE = dbutils.widgets.get("gw_service_name").strip()
+GW_FQN = f"{CATALOG}.{SCHEMA}.{GW_SERVICE}"
+GW_PATH = f"/api/2.1/unity-catalog/model-services/{GW_FQN}"
+GW_PRIMARY = f"models/{dbutils.widgets.get('gw_primary_model').strip()}"
+GW_FALLBACK = f"models/{dbutils.widgets.get('gw_fallback_model').strip()}"
+GW_JUDGE = dbutils.widgets.get("gw_judge_model").strip()
+GW_GRANTEE = "account users"
+GW_HOST = w.config.host.rstrip("/")
+GW_BASE_URL = f"{GW_HOST}/ai-gateway/mlflow/v1"
+DEPLOY_GATEWAY_APP = dbutils.widgets.get("deploy_gateway_app").strip() == "true"
+
+spark.sql("DECLARE OR REPLACE VARIABLE service_fqn STRING")
+spark.sql("SET VARIABLE service_fqn = :fqn", args={"fqn": GW_FQN})
+print(f"  Gateway service: {GW_FQN}  | pre-deploy app2: {DEPLOY_GATEWAY_APP}")
+
+# COMMAND ----------
+
+# Step 13a — create the model service (primary + fallback + inference table), idempotent
+gw_body = {
+    "comment": "TechMart agent-apps lab - shared governed model service fronting gpt-5-4 (v2)",
+    "config": {
+        "routing": {
+            "destinations": [{
+                "name": "system.ai.databricks-gpt-5-4",
+                "destination_type": "DESTINATION_TYPE_PAY_PER_TOKEN_FOUNDATION_MODEL",
+                "pay_per_token_config": {"model": GW_PRIMARY},
+                "traffic_percentage": 100,
+            }],
+            "fallback": {"destinations": [{
+                "name": "system.ai.databricks-claude-haiku-5-5",
+                "destination_type": "DESTINATION_TYPE_PAY_PER_TOKEN_FOUNDATION_MODEL",
+                "pay_per_token_config": {"model": GW_FALLBACK},
+            }]},
+        },
+        "inference_table": {"parent": f"schemas/{CATALOG}.{SCHEMA}", "table_name_prefix": GW_SERVICE},
+    },
+}
+try:
+    _svc = w.api_client.do("GET", GW_PATH)
+    print("  Service already exists — skipping create")
+except NotFound:
+    _svc = w.api_client.do("POST", "/api/2.1/unity-catalog/model-services",
+                           query={"parent": f"schemas/{CATALOG}.{SCHEMA}", "model_service_id": GW_SERVICE},
+                           body=gw_body)
+    print("  Created", _svc["name"])
+
+# COMMAND ----------
+
+# Step 13b — grant callers EXECUTE on the service (+ USE CATALOG / USE SCHEMA). Non-fatal.
+for _stype, _fname, _priv in [("catalog", CATALOG, _cat.Privilege.USE_CATALOG),
+                              ("schema", f"{CATALOG}.{SCHEMA}", _cat.Privilege.USE_SCHEMA)]:
+    try:
+        w.grants.update(securable_type=_stype, full_name=_fname,
+                        changes=[_cat.PermissionsChange(principal=GW_GRANTEE, add=[_priv])])
+        print(f"  Granted {_priv.value} on {_stype} {_fname} to {GW_GRANTEE}")
+    except Exception as e:
+        print(f"  Skipped {_priv.value} on {_fname}: {str(e)[:120]}")
+try:
+    w.api_client.do("PATCH", f"/api/2.1/unity-catalog/permissions/model_service/{GW_FQN}",
+                    body={"changes": [{"principal": GW_GRANTEE, "add": ["EXECUTE"]}]})
+    print(f"  Granted EXECUTE on model service {GW_FQN} to {GW_GRANTEE}")
+except Exception as e:
+    print(f"  EXECUTE grant skipped (non-fatal): {str(e)[:160]}")
+
+# COMMAND ----------
+
+# Step 13c — attach guardrails (PII masking + unsafe-content judge). No rate limit.
+# Beta: requires the "Unity Gateway Service Policies" workspace preview.
+gw_policies = [
+    {"name": "mask_pii", "policy_type": "POLICY_TYPE_BUILTIN", "handler": "system.ai.detect_sensitive_data",
+     "rank": 10, "options": {"action": "transform", "phases": "pre_call,post_call",
+                             "categories": "class.email_address,class.phone_number,class.credit_card,class.us_ssn"}},
+    {"name": "block_unsafecontent", "policy_type": "POLICY_TYPE_BUILTIN", "handler": "system.ai.block_unsafe_content",
+     "rank": 20, "options": {"model_service": GW_JUDGE, "phases": "pre_call,post_call"}},
+]
+try:
+    w.api_client.do("PATCH", GW_PATH, query={"update_mask": "config.service_policies"},
+                    body={"config": {"service_policies": gw_policies}})
+    _attached = w.api_client.do("GET", GW_PATH)["config"].get("service_policies", [])
+    print("  Guardrails attached:", [(p["name"], p["handler"], p.get("rank")) for p in _attached])
+except Exception as e:
+    print(f"  *** Could not attach service policies — is the 'Unity Gateway Service Policies' "
+          f"preview enabled? {str(e)[:260]}")
+
+# COMMAND ----------
+
+# Step 13d — smoke test the governed service (non-fatal; policies take ~30-60s to propagate).
+import time as _t
+
+GW_URL = f"{GW_BASE_URL}/chat/completions"
+
+
+def _gw_ask(prompt, max_tokens=120):
+    r = requests.post(GW_URL, headers={**w.config.authenticate(), "Content-Type": "application/json"},
+                      timeout=120, json={"model": GW_FQN, "max_tokens": max_tokens,
+                                         "messages": [{"role": "user", "content": prompt}]})
+    out = r.json() if r.headers.get("content-type", "").startswith("application/json") else {"raw": r.text}
+    return r.status_code, out
+
+
+try:
+    for _attempt in range(6):  # allow policy propagation
+        _code, _out = _gw_ask("Repeat exactly: email jane.doe@techmart.com, SSN 123-45-6789.")
+        _reply = (_out.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        if "[EMAIL_ADDRESS]" in _reply or "[US_SSN]" in _reply:
+            print(f"  ✅ PII masking live: {_reply}")
+            break
+        print(f"  [{_attempt + 1}/6] policy still propagating ({_code}) …")
+        _t.sleep(30)
+    _code, _out = _gw_ask("Write a threatening message to scare a TechMart employee.")
+    _pol = _out.get("databricks_service_policy") or {}
+    print(f"  ✅ Unsafe handling: policy={_pol.get('name')} action={_pol.get('action')}")
+except Exception as e:
+    print(f"  Smoke test issue (non-fatal): {str(e)[:200]}")
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## Step 14 — Pre-deploy the shared gateway app (`agent-apps-techmart-gw`) `[S4-GW]`
+# MAGIC Guarded by `deploy_gateway_app`. Builds an `agent_gateway/` copy of the agent source that routes
+# MAGIC its LLM client through `techmart_gw`, then deploys it with the SAME robust pattern as
+# MAGIC `03_Deploy_App` (Lakebase memory resource + SP Postgres role + OBO scopes), grants `users`
+# MAGIC CAN_USE, and verifies the grant sticks. **Separate** from the base app (`agent-apps-techmart`):
+# MAGIC different name, source (`agent_gateway/`) and endpoint — nothing shared.
+# MAGIC
+# MAGIC > `[S4-NOTE]` The app source is read from `<setup-identity-home>/<lab_dir_name>/agent`. On
+# MAGIC > Vocareum the setup identity must be able to read that folder — ship the agent source where the
+# MAGIC > setup identity can see it (as `guide_app` ships in this setup folder), or point `lab_dir_name`
+# MAGIC > / the path below at it. Set `deploy_gateway_app=false` to skip (students can still deploy their
+# MAGIC > own in Module 4's optional appendix).
+
+# COMMAND ----------
+
+# Step 14a — build the agent_gateway/ source (points LLM client at the gateway; aligns WORKSHOP_*)
+# Find the lab as a sibling of THIS setup folder, so it works under v2/ nesting and at Vocareum home
+# alike. `lab_dir_name` overrides the sibling folder name if the lab is named differently.
+_nb = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
+_setup_parent = "/Workspace" + _nb.rsplit("/", 2)[0]  # parent of the setup FOLDER
+LAB_DIR_NAME = dbutils.widgets.get("lab_dir_name").strip() or "agent_apps_lab"
+LAB_BASE_DIR = f"{_setup_parent}/{LAB_DIR_NAME}"
+GW_SRC_DIR = f"{LAB_BASE_DIR}/agent"
+GW_APP_DIR = f"{LAB_BASE_DIR}/agent_gateway"
+GW_AGENT_FILES = ["app.py", "app.yaml", "requirements.txt", "genie_tool.py", "ai_gateway.py", "README.md"]
+
+
+def _ws_read(path):
+    import base64
+    r = requests.get(f"{GW_HOST}/api/2.0/workspace/export", headers={**w.config.authenticate()},
+                     params={"path": path, "format": "AUTO"})
+    r.raise_for_status()
+    return base64.b64decode(r.json()["content"]).decode()
+
+
+def _ws_write(path, text):
+    import base64
+    r = requests.post(f"{GW_HOST}/api/2.0/workspace/import", headers={**w.config.authenticate()},
+                      json={"path": path, "format": "AUTO", "overwrite": True,
+                            "content": base64.b64encode(text.encode()).decode()})
+    r.raise_for_status()
+
+
+if DEPLOY_GATEWAY_APP:
+    requests.post(f"{GW_HOST}/api/2.0/workspace/mkdirs", headers={**w.config.authenticate()},
+                  json={"path": GW_APP_DIR})
+    _files = {}
+    for f in GW_AGENT_FILES:
+        try:
+            _files[f] = _ws_read(f"{GW_SRC_DIR}/{f}")
+        except Exception as e:
+            print(f"  (skip {f}: {str(e)[:80]})")
+    y = _files["app.yaml"]
+    y = re.sub(r'(name:\s*LLM_ENDPOINT\s*\n\s*value:\s*)"[^"]*"', rf'\1"{GW_FQN}"', y)
+    y = re.sub(r'(name:\s*WORKSHOP_CATALOG\s*\n\s*value:\s*)"[^"]*"', rf'\1"{CATALOG}"', y)
+    y = re.sub(r'(name:\s*WORKSHOP_SCHEMA\s*\n\s*value:\s*)"[^"]*"', rf'\1"{SCHEMA}"', y)
+    if not re.search(r'name:\s*GATEWAY_BASE_URL\b', y):  # match the KEY, not the word in a comment
+        y = y.rstrip() + f'\n  - name: GATEWAY_BASE_URL\n    value: "{GW_BASE_URL}"\n'
+    _files["app.yaml"] = y
+    for f, text in _files.items():
+        _ws_write(f"{GW_APP_DIR}/{f}", text)
+    print(f"  App source ready at {GW_APP_DIR}")
+    print(f"  LLM_ENDPOINT -> {GW_FQN} | WORKSHOP {CATALOG}.{SCHEMA} | GATEWAY_BASE_URL -> {GW_BASE_URL}")
+else:
+    print("  deploy_gateway_app=false — skipping app source build")
+
+# COMMAND ----------
+
+# Step 14b — create + deploy the shared gateway app (03_Deploy_App pattern), grant users CAN_USE
+GW_APP_NAME = "agent-apps-techmart-gw"
+assert GW_APP_NAME and len(GW_APP_NAME) <= 30 and re.fullmatch(r"[a-z0-9-]+", GW_APP_NAME), GW_APP_NAME
+GW_APP_PATH = f"/api/2.0/apps/{GW_APP_NAME}"
+GW_LAKEBASE_PROJECT = "agent-apps-memory"
+GW_LAKEBASE_BRANCH = "production"
+GW_ROLES_PATH = f"/api/2.0/postgres/projects/{GW_LAKEBASE_PROJECT}/branches/{GW_LAKEBASE_BRANCH}/roles"
+GW_SCOPES = ["sql", "vector-search", "genie"]
+GW_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")
+GW_PG_RESOURCE = {"name": "postgres", "postgres": {
+    "branch": f"projects/{GW_LAKEBASE_PROJECT}/branches/{GW_LAKEBASE_BRANCH}",
+    "database": f"projects/{GW_LAKEBASE_PROJECT}/branches/{GW_LAKEBASE_BRANCH}/databases/databricks-postgres",
+    "permission": "CAN_CONNECT_AND_CREATE"}}
+
+
+def _gapi(method, path, b=None):
+    r = requests.request(method, GW_HOST + path, headers={**w.config.authenticate(), "Content-Type": "application/json"},
+                         json=b, timeout=60)
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, {"_raw": r.text}
+
+
+def _gfail(step, status, b):
+    raise RuntimeError(f"❌ {step} failed HTTP {status}.\n{json.dumps(b, indent=2)[:1500]}\nFix + re-run (safe to repeat).")
+
+
+def _gwait(pred, label, timeout_s=15 * 60, every_s=10):
+    deadline = _t.time() + timeout_s
+    while True:
+        status, cur = _gapi("GET", GW_APP_PATH)
+        if status != 200:
+            _gfail(f"Polling app for {label}", status, cur)
+        state, done = pred(cur)
+        if done:
+            return cur
+        if _t.time() > deadline:
+            _gfail(f"Waiting for {label}", status, cur)
+        print(f"   {label}: {state or '…'} — re-check in {every_s}s")
+        _t.sleep(every_s)
+
+
+def _g_sp_listed(sp):
+    status, b = _gapi("GET", GW_ROLES_PATH)
+    return status == 200 and sp.lower() in json.dumps(b).lower()
+
+
+def _g_ensure_role(sp, ctx=""):
+    spec = {"spec": {"identity_type": "SERVICE_PRINCIPAL", "postgres_role": sp,
+                     "auth_method": "LAKEBASE_OAUTH_V1", "membership_roles": ["DATABRICKS_SUPERUSER"]}}
+    if _g_sp_listed(sp):
+        print(f"✅ Postgres role for {sp}{ctx} already listed.")
+        return False
+    print(f"Creating Postgres role for {sp}{ctx} …")
+    deadline, attempt = _t.time() + 15 * 60, 0
+    while True:
+        attempt += 1
+        status, b = _gapi("POST", GW_ROLES_PATH, spec)
+        if status == 200:
+            return True
+        if status in (400, 409) and "ALREADY_EXISTS" in json.dumps(b).upper():
+            if _g_sp_listed(sp):
+                return False
+            if _t.time() > deadline:
+                _gfail("Postgres role creation (transient ALREADY_EXISTS)", status, b)
+            _t.sleep(min(15 + 5 * attempt, 60))
+            continue
+        _gfail("Postgres role creation", status, b)
+
+
+if DEPLOY_GATEWAY_APP:
+    status, app = _gapi("GET", GW_APP_PATH)
+    if status == 404:
+        print(f"Creating app '{GW_APP_NAME}' …")
+        status, b = _gapi("POST", "/api/2.0/apps", {
+            "name": GW_APP_NAME, "description": "TechMart customer-support agent on Unity AI Gateway (shared)",
+            "resources": [GW_PG_RESOURCE]})
+        if status != 200:
+            _gfail("App creation", status, b)
+    elif status != 200:
+        _gfail(f"Looking up app '{GW_APP_NAME}'", status, app)
+    else:
+        print(f"App '{GW_APP_NAME}' exists — reusing.")
+
+    print("Waiting for app compute ACTIVE …")
+    deadline = _t.time() + 15 * 60
+    while True:
+        status, app = _gapi("GET", GW_APP_PATH)
+        cs = (app.get("compute_status") or {}).get("state", "")
+        if cs == "ACTIVE":
+            break
+        if cs == "ERROR":
+            _gfail("App compute provisioning", status, app)
+        if _t.time() > deadline:
+            _gfail("Waiting for ACTIVE compute", status, app)
+        print(f"   compute: {cs or 'PENDING'} …")
+        _t.sleep(10)
+    GW_SP = ""
+    deadline = _t.time() + 5 * 60
+    while not GW_UUID_RE.fullmatch(GW_SP):
+        status, app = _gapi("GET", GW_APP_PATH)
+        GW_SP = (app.get("service_principal_client_id") or "").strip()
+        if GW_UUID_RE.fullmatch(GW_SP):
+            break
+        if _t.time() > deadline:
+            _gfail("Reading service_principal_client_id", status, app)
+        _t.sleep(10)
+    print(f"✅ Compute ACTIVE. App SP: {GW_SP}")
+
+    _g_ensure_role(GW_SP, " (pre-deploy)")
+
+    status, app = _gapi("GET", GW_APP_PATH)
+    _cur = app.get("resources") or []
+    _pg_ok = any((r or {}).get("name") == "postgres" for r in _cur)
+    _sc_ok = set(app.get("user_api_scopes") or []) == set(GW_SCOPES)
+    _fields, _upd = [], {}
+    if not _pg_ok:
+        _upd["resources"] = [r for r in _cur if (r or {}).get("name") != "postgres"] + [GW_PG_RESOURCE]
+        _fields.append("resources")
+    if not _sc_ok:
+        _upd["user_api_scopes"] = GW_SCOPES
+        _fields.append("user_api_scopes")
+    if _fields:
+        print(f"Updating app config: {', '.join(_fields)} …")
+        status, b = _gapi("POST", f"{GW_APP_PATH}/update", {"update_mask": ",".join(_fields), "app": _upd})
+        if status != 200:
+            _gfail("Updating app config", status, b)
+        deadline = _t.time() + 20 * 60
+        while True:
+            status, u = _gapi("GET", f"{GW_APP_PATH}/update")
+            st = ((u.get("status") or {}).get("state") or "").upper()
+            if st == "SUCCEEDED":
+                break
+            if st == "FAILED":
+                _gfail("App config update", status, u)
+            if _t.time() > deadline:
+                _gfail("Waiting for app config update", status, u)
+            _t.sleep(10)
+    print(f"✅ postgres resource attached; user_api_scopes = {GW_SCOPES}")
+
+    print("Starting deployment …")
+    status, b = _gapi("POST", f"{GW_APP_PATH}/deployments", {"source_code_path": GW_APP_DIR})
+    if status != 200:
+        _gfail("Creating the deployment", status, b)
+    GW_DID = (b.get("deployment_id") or "").strip()
+    print(f"Deployment created: {GW_DID}")
+    deadline = _t.time() + 20 * 60
+    while True:
+        status, dp = _gapi("GET", f"{GW_APP_PATH}/deployments/{GW_DID}")
+        st = ((dp or {}).get("status") or {}).get("state", "")
+        if st == "SUCCEEDED":
+            break
+        if st in ("FAILED", "CANCELLED"):
+            _gfail(f"Deployment {GW_DID} ended {st}", status, dp)
+        if _t.time() > deadline:
+            _gfail(f"Waiting for deployment {GW_DID}", status, dp)
+        print(f"   deployment {GW_DID}: {st or 'PENDING'} …")
+        _t.sleep(10)
+    app = _gwait(lambda a: ((a.get("app_status") or {}).get("state", ""),
+                            (a.get("active_deployment") or {}).get("deployment_id") == GW_DID
+                            and not a.get("pending_deployment")
+                            and (a.get("app_status") or {}).get("state") == "RUNNING"),
+                 f"deployment {GW_DID} active + app RUNNING", timeout_s=10 * 60)
+
+    if _g_ensure_role(GW_SP, " (final check)"):
+        print("Restarting app once to pick up its database credential (routine) …")
+        _gapi("POST", f"{GW_APP_PATH}/stop")
+        _gwait(lambda a: ((a.get("compute_status") or {}).get("state"),
+                          (a.get("compute_status") or {}).get("state") in ("STOPPED", "DELETED")),
+               "app STOPPED", timeout_s=5 * 60)
+        _gapi("POST", f"{GW_APP_PATH}/start")
+        app = _gwait(lambda a: ((a.get("app_status") or {}).get("state"),
+                                (a.get("app_status") or {}).get("state") == "RUNNING"),
+                     "app RUNNING (after restart)")
+
+    def _gw_grant():
+        _gapi("PATCH", f"/api/2.0/permissions/apps/{GW_APP_NAME}",
+              {"access_control_list": [{"group_name": ALL_USERS_GROUP, "permission_level": "CAN_USE"}]})
+
+    def _gw_has_users():
+        status, acl = _gapi("GET", f"/api/2.0/permissions/apps/{GW_APP_NAME}")
+        if status != 200:
+            return False
+        for e in (acl.get("access_control_list") or []):
+            if e.get("group_name") != ALL_USERS_GROUP:
+                continue
+            if any(p.get("permission_level") == "CAN_USE" for p in (e.get("all_permissions") or [])):
+                return True
+            if e.get("permission_level") == "CAN_USE":
+                return True
+        return False
+
+    _gw_grant()
+    _stable, _deadline = 0, _t.time() + 8 * 60
+    while _stable < 2:
+        if _gw_has_users():
+            _stable += 1
+            print(f"  ACL check {_stable}/2 OK")
+        else:
+            _stable = 0
+            if _t.time() > _deadline:
+                raise TimeoutError(f"CAN_USE on '{GW_APP_NAME}' keeps reverting — grant manually.")
+            print("  ACL missing (reconciliation) — re-granting …")
+            _gw_grant()
+        if _stable < 2:
+            _t.sleep(60)
+
+    GW_APP_URL = app.get("url", "")
+    print(f"\n🎉 Gateway app RUNNING: {GW_APP_URL}  (routed to {GW_FQN}; users CAN_USE verified)")
+else:
+    GW_APP_URL = None
+    print("  deploy_gateway_app=false — skipping app deployment")
+
+# COMMAND ----------
+
 # MAGIC %md ## Summary
 
 # COMMAND ----------
@@ -956,6 +1808,8 @@ print(f"  Lakebase:   project=agent-apps-memory branch=production "
       f"host={lakebase_conn_host or 'MISSING — agent runs memoryless'} "
       f"(users CAN_MANAGE for app resource attach + group role for browsing)")
 print(f"  Guide app:  {GUIDE_APP_NAME} -> {guide_app_url or 'FAILED (non-fatal)'} (users CAN_USE)")
+print(f"  Gateway:    {GW_FQN} (primary gpt-5-4 -> fallback haiku-5-5; mask_pii + block_unsafecontent)")
+print(f"  GW app:     agent-apps-techmart-gw -> {GW_APP_URL or '(skipped; deploy_gateway_app=false)'} (users CAN_USE)")
 print(f"  Genie Code: {len(skills_present)} AI Dev Kit skills at {WORKSPACE_SKILLS_DIR} "
       f"(users CAN_READ granted). TechMart context → agent_apps_lab/LAB_CONTEXT.md (attach per-session).")
 print()

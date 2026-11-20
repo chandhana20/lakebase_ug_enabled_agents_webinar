@@ -5,23 +5,29 @@
 # Lakebase pattern; no user database scope needed. The LLM runs as the app SP via
 # AsyncDatabricksOpenAI (FMAPI pay-per-token, no grant), so the serving scope is NOT required.
 # Set on the app:
-#   - bundle apps resource: `user_api_scopes: [sql, vector-search]`
+#   - bundle apps resource: `user_api_scopes: [sql, vector-search, genie]`  # [S4-GENIE] + genie
 #   - Apps UI: app -> Authorization -> User authorization -> add scopes
-#   - CLI: databricks apps update <name> --json '{"user_api_scopes":["sql","vector-search"]}'
+#   - CLI: databricks apps update <name> --json '{"user_api_scopes":["sql","vector-search","genie"]}'  # [S4-GENIE]
 command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
 
 env:
   - name: WORKSHOP_CATALOG
-    value: "serverless_stable_n0czyh_catalog"   # FEVM: reuse the workspace catalog (no CREATE CATALOG priv)
+    value: "agent_apps_workshop"   # [S4-PORT] Vocareum target (was the staging workspace catalog)
   - name: WORKSHOP_SCHEMA
-    value: "agent_apps_shared"
+    value: "shared"                # [S4-PORT] Vocareum target (was the staging workspace schema)
   - name: WORKSHOP_VS_INDEX
     value: "product_docs_vs"
+  # [S4-GENIE] the Genie agent genie_analytics calls — found BY NAME as the signed-in user (each
+  # student builds their own in 02_Add_Genie from GENIE_AGENT_SPEC.md). Set GENIE_SPACE_ID to pin one.
+  - name: GENIE_AGENT_NAME
+    value: "TechMart Support Analytics"
+  - name: GENIE_SPACE_ID
+    value: ""
   - name: WAREHOUSE_NAME
     value: "agent-apps-shared"   # setup creates this canonical name; the app resolves the id at runtime
                                  # (portable across workspaces — no hardcoded id). Or set WAREHOUSE_ID to pin one.
   - name: LLM_ENDPOINT
-    value: "serverless_stable_n0czyh_catalog.agent_apps_gateway.techmart_gw"   # bake-off 2026-06-09: fastest reliable tool-caller that still
+    value: "databricks-gpt-5-4"   # bake-off 2026-06-09: fastest reliable tool-caller that still
                                   # exhibits the planted warranty bug (sonnet-4-6 self-corrected it,
                                   # gutting M4/M5; gemini-3-5-flash 400s on the Agents SDK path).
   - name: LAKEBASE_AUTOSCALING_PROJECT
@@ -31,5 +37,6 @@ env:
                                   # Set "" to disable memory (chat degrades gracefully to single-turn).
   - name: LAKEBASE_AUTOSCALING_BRANCH
     value: "production"
-  - name: GATEWAY_BASE_URL
-    value: "https://fevm-serverless-stable-n0czyh.cloud.databricks.com/ai-gateway/mlflow/v1"
+  # [S4-PORT] removed the staging workspace's gateway LLM_ENDPOINT and GATEWAY_BASE_URL (they
+  # pointed at one specific workspace). Module 4 (04_AI_Gateway) adds both to its agent_gateway/
+  # copy, computed for the current workspace.

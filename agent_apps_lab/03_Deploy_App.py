@@ -335,14 +335,14 @@ ensure_sp_role(" (pre-deploy)")
 
 # MAGIC %md
 # MAGIC ## Step 4 — Preserve Lakebase and set the OBO scopes
-# MAGIC `sql` + `vector-search`: the two ways your agent's tools act **as you** (that's the consent
+# MAGIC `sql` + `vector-search` + `genie` `[S4-GENIE]`: the three ways your agent's tools act **as you** (that's the consent
 # MAGIC screen you'll click through on first open). This uses a field-masked app update, so changing
 # MAGIC scopes cannot detach the `postgres` memory resource. If an earlier **Run All** is still
 # MAGIC deploying, this step waits for it rather than colliding with it.
 
 # COMMAND ----------
 
-DESIRED_SCOPES = ["sql", "vector-search"]
+DESIRED_SCOPES = ["sql", "vector-search", "genie"]  # [S4-GENIE] + genie (genie_analytics runs OBO)
 
 
 def postgres_resource_is_correct(resource):
@@ -412,7 +412,7 @@ if not any(postgres_resource_is_correct(res) for res in app.get("resources") or 
     fail("Verifying the postgres resource after the app update", status, app)
 if set(app.get("user_api_scopes") or []) != set(DESIRED_SCOPES):
     fail("Verifying user_api_scopes after the app update", status, app)
-print("✅ postgres resource attached; user_api_scopes = ['sql', 'vector-search']")
+print(f"✅ postgres resource attached; user_api_scopes = {DESIRED_SCOPES}")  # [S4-GENIE] prints genie too
 
 # COMMAND ----------
 
@@ -474,20 +474,166 @@ displayHTML(
     f'<div style="font-family:system-ui;font-size:15px;padding:10px 14px;background:#f0fdf4;'
     f'border-left:4px solid #16a34a;border-radius:0 8px 8px 0">'
     f'🎉 <b>Deployed:</b> <a href="{APP_URL}" target="_blank">{APP_URL}</a><br>'
-    f'First open shows a <b>"Permission Requested"</b> consent screen (Databricks SQL + Vector '
-    f'Search) — click <b>Authorize</b>, then chat. The chat header should say '
-    f'<b>memory:&nbsp;session</b>; if it ever says <b>memory:&nbsp;off</b>, just re-run this notebook.</div>'
+    f'First open shows a <b>"Permission Requested"</b> consent screen (Databricks SQL, Vector '
+    f'Search and Genie) — click <b>Authorize</b>, then chat. The chat header should say '
+    f'<b>memory:&nbsp;session</b>; if it ever says <b>memory:&nbsp;off</b>, just re-run this notebook.'
+    # [S4-GENIE] Genie scope + the re-authorize tip
+    f'<br>If the agent says Genie is unavailable or missing a scope, open the app in a '
+    f'<b>private window</b> and click <b>Authorize</b> again.</div>'
 )
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## ✅ Done — back to the lab
+# MAGIC ## 🎧 Try it: the refund call `[S4-GENIE]`
+# MAGIC Your app is running, with Genie wired in as the **`genie_analytics`** tool (Chat mode). Time to use
+# MAGIC it the way a support rep would: on a live customer call, without telling it which tool to use.
+# MAGIC
+# MAGIC **You are a TechMart support rep.** A customer calls in. They bought **AudioMax Sport Earbuds** a few
+# MAGIC weeks ago, the battery is failing, and they want a refund. You handle the call, and then you
+# MAGIC wonder whether this is just one bad unit.
+# MAGIC
+# MAGIC | Step | You ask the app | Tool the agent should pick | What it shows |
+# MAGIC |---|---|---|---|
+# MAGIC | 1 | The caller's order and refund eligibility | `get_order_status` + `get_return_policy` (UC functions) | Point lookups are fast and exact. The PII mask redacts the email **as you** |
+# MAGIC | 2 | "Is this a one-off?" | **`genie_analytics`** | Counting across every ticket. No single lookup can do this. *Watch the tool chip:* if the agent calls `search_products` instead, it will quote the "8-hour battery" marketing copy. That's a misroute, and you'll measure it in Module 5 |
+# MAGIC | 3 | "Which production lot is this caller's unit from, and is that lot worse?" | `genie_analytics` | The order lookup doesn't return lot codes. Genie joins tickets → orders → lots and finds the root cause |
+# MAGIC | 4 | "Who else bought from the bad lots and hasn't contacted us?" | `genie_analytics` | Turns one call into proactive outreach. Emails stay redacted, because Genie runs as you too |
+# MAGIC
+# MAGIC **First run the next cell.** It finds **your** caller in the data (a recent earbuds buyer with an open
+# MAGIC battery ticket and no refund yet) and prints the exact prompts. Then paste them into your app **one at a
+# MAGIC time, in the same chat**, and watch the 🔧 tool chips.
+
+# COMMAND ----------
+
+# [S4-GENIE] Self-contained: works even if you run only this cell (re-reads the spec for the catalog/schema).
+import json, re  # noqa: E401
+_email = spark.sql("SELECT current_user() AS u").collect()[0]["u"]
+with open(f"/Workspace/Users/{_email}/agent_apps_lab/GENIE_AGENT_SPEC.md") as _f:
+    _spec = json.loads(re.search(r"```json\s*(\{.*?\})\s*```", _f.read(), re.S).group(1))
+FQ = f"{_spec['catalog']}.{_spec['schema']}"
+
+caller = spark.sql(f"""
+    WITH lot_rates AS (  -- battery tickets per unit, by production lot
+        SELECT o.lot_code, count(t.ticket_id) / sum(o.quantity) AS rate
+        FROM {FQ}.orders o
+        LEFT JOIN {FQ}.support_tickets t ON t.order_id = o.order_id AND t.category = 'Battery'
+        WHERE o.product_id = 'P006' GROUP BY o.lot_code)
+    SELECT o.order_id, c.first_name, c.last_name, c.loyalty_tier, o.order_date, o.delivery_date,
+           o.lot_code, o.total_price, t.ticket_id, t.created_date AS ticket_date, t.summary,
+           round(100 * lr.rate, 0) AS lot_rate_pct
+    FROM {FQ}.orders o
+    JOIN {FQ}.customers c ON c.customer_id = o.customer_id
+    JOIN {FQ}.support_tickets t ON t.order_id = o.order_id AND t.category = 'Battery' AND t.status = 'Open'
+    JOIN lot_rates lr ON lr.lot_code = o.lot_code
+    WHERE o.product_id = 'P006' AND o.status = 'Delivered' AND lr.rate >= 0.20
+      AND NOT EXISTS (SELECT 1 FROM {FQ}.returns r WHERE r.order_id = o.order_id)
+    ORDER BY (c.loyalty_tier IN ('Gold', 'Platinum')) DESC, lr.rate DESC, t.created_date DESC
+    LIMIT 1
+""").collect()
+assert caller, "No suitable caller found — check that workshop setup Step 2b ran."
+c = caller[0]
+name = f"{c['first_name']} {c['last_name']}"
+
+print(f"YOUR CALLER: {name} ({c['loyalty_tier']} tier)")
+print(f"  Order {c['order_id']}: AudioMax Sport Earbuds, ${c['total_price']}, ordered {c['order_date']}, "
+      f"delivered {c['delivery_date']}")
+print(f"  Open ticket {c['ticket_id']} ({c['ticket_date']}): \"{c['summary']}\"")
+print(f"  (Behind the scenes: lot {c['lot_code']} has a {int(c['lot_rate_pct'])}% battery failure rate. "
+      "The agent doesn't know that yet.)\n")
+
+SCRIPT = [
+    ("1 · The call (UC functions)",
+     f"I have {name} on the phone about order {c['order_id']}. Their AudioMax Sport Earbuds: "
+     f"\"{c['summary'].lower()}\". They want a refund. What's the order status, and are they eligible?"),
+    ("2 · Is it bigger? (Genie)",
+     "Before I process it: is this a one-off, or are other customers reporting battery problems with these earbuds?"),
+    ("3 · Root cause (Genie)",
+     f"Which production lot is order {c['order_id']} from, and is that lot worse than the others?"),
+    ("4 · Impact (Genie)",
+     "How many other customers bought from the affected lots and haven't contacted us yet?"),
+]
+for title, prompt in SCRIPT:
+    print("=" * 100)
+    print(title)
+    print(prompt)
+print("=" * 100)
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ### What to notice
+# MAGIC - **Routing is the model's choice.** Nothing in the app says "send trend questions to Genie". The model
+# MAGIC   reads each tool's description and picks one. The 🔧 chips in the chat show what it picked, so watch
+# MAGIC   step 2 closely.
+# MAGIC - **Genie shows its work.** Each `genie_analytics` result includes the SQL Genie ran, so you can check *how*
+# MAGIC   it defined "affected lot" or "last 6 months". Different wording can mean a slightly different
+# MAGIC   definition and number.
+# MAGIC - **Governance follows you everywhere.** Function results and Genie results both show
+# MAGIC   `***REDACTED***` for customer email. Neither the app nor Genie was given special access.
+# MAGIC - **The marketing doc still says "8-hour battery".** The truth is in the operational data, and only
+# MAGIC   Genie can reach it. Remember this for "Break it" and Module 5 ("Evaluate & fix").
+# MAGIC - **Two kinds of tool, one conversation.** Step 1 used fast, exact UC functions; steps 2–4 needed
+# MAGIC   SQL across thousands of rows. The rep never had to know which was which.
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 👉 Now use your app `[S4-GENIE]`
 # MAGIC 1. **Open your app URL** (above) → **Authorize** on the consent screen → say hello.
 # MAGIC 2. Check the chat header shows **memory: session** (your agent remembers the conversation —
 # MAGIC    you'll go look at the actual rows in Lakebase in Module 5½).
-# MAGIC 3. Continue with **Module 3** in the lab guide (the OBO governance story — try order
-# MAGIC    `ORD-10001` and watch the PII come back redacted).
+# MAGIC 3. Try the OBO governance story — ask about order `ORD-10001` and watch the PII come back redacted.
+# MAGIC 4. Take **the refund call** above (paste the prompts the caller cell printed, one at a time).
+# MAGIC 5. Then read the two sections below: what your app actually asked Genie, and how to go further.
 # MAGIC
 # MAGIC > Something off? Re-running this whole notebook is always safe — it reuses the app, repairs
 # MAGIC > the role, re-deploys, and restarts only when needed.
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 🔍 Behind the scenes: what your app actually asked Genie `[S4-GENIE]`
+# MAGIC
+# MAGIC Go back to your Genie agent and look at the refund call from **Genie's** side.
+# MAGIC
+# MAGIC 1. In the left sidebar, click **Genie** → open **TechMart Support Analytics**.
+# MAGIC 2. Open the **Monitor** tab. It lists every question asked of this agent, from the UI *and* from apps.
+# MAGIC 3. Look at the **three most recent questions**, at the top.
+# MAGIC
+# MAGIC **Notice:**
+# MAGIC - **They're from you.** The app called Genie *on behalf of you* (OBO), so Genie records your identity, not the app's.
+# MAGIC - **They aren't the questions you typed.** You asked the app things like *"is this a one-off?"*. What reached Genie are questions **the app's LLM wrote** when it decided to call the `genie_analytics` tool. It rewrote your words into a standalone question, often adding the product name, the order number, or the time frame. *That rewritten question is the tool call.*
+# MAGIC - **Open the one that starts with "For order…".** Genie answered it with a **bar chart**, which your app never showed you. The app only passes Genie's text, SQL and rows back to its model.
+# MAGIC
+# MAGIC > 💡 This is also how a Genie agent owner sees how apps and people really use the agent. If questions keep failing or getting thumbs-down, add instructions or example SQL in `GENIE_AGENT_SPEC.md`.
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 🚀 Going further: richer Genie answers in your app
+# MAGIC
+# MAGIC Would it be nice to see that bar chart in the app? Or a "Genie is thinking…" progress view while a bigger question runs? **That's an app-design decision.** Genie can return much more than our tool asks for. We kept `genie_analytics` minimal on purpose: one question in, text + SQL + rows out, in seconds. Here are the main ways to go further, roughly from the smallest change to the largest:
+# MAGIC
+# MAGIC | Option | What you'd get in the app | How | Trade-off |
+# MAGIC |---|---|---|---|
+# MAGIC | **1. Chat API + visualizations** | Genie's chart as an image next to the answer | Pass `enable_visualization: true` when starting the conversation or sending a message. The reply then includes a `viz` attachment, which you download as a PNG. Or chart the returned rows yourself with your UI's chart library | Smallest change to `genie_tool.py`. Still one quick answer per question |
+# MAGIC | **2. Agent mode API** | Live progress while Genie investigates; a report with citations, tables and charts | `POST /api/2.0/genie/agents/{agent_id}/responses`, which streams progress events (server-sent events) | Answers take longer, and the app has to stream progress and handle cancellation (see Module 2's comparison) |
+# MAGIC | **3. Genie Agent MCP server** | The same Genie agent, called as an **MCP tool** instead of hand-written code | Point the Agents SDK at `https://<workspace>/api/2.0/mcp/genie/{space_id}` (`Agent(mcp_servers=[...])`) | Less code to maintain. Needs the *Managed MCP Servers* preview |
+# MAGIC | **4. Genie One MCP** | Ask across **all** your governed data, not just one agent's tables: progress steps, the final answer, visualizations and deep links to sources | The Databricks-provided MCP `system.ai.genie_one_mcp`, served through **Unity AI Gateway**. Tools: `genie_ask` → `genie_poll_response` → `genie_get_query_result` | Broadest reach. Governed and observable in the same gateway you'll use in **Module 4**. Needs the `ai-gateway` OAuth scope and `EXECUTE` on `system.ai.genie_one_mcp` |
+# MAGIC
+# MAGIC > 🧩 **MCP Apps vs Databricks Apps: two different "apps".**
+# MAGIC > - **Databricks Apps** is where *your* app runs (what you just deployed).
+# MAGIC > - **MCP Apps** is an extension of the Model Context Protocol that lets a tool return an **interactive view** (charts, progress, forms) instead of plain text.
+# MAGIC > - Genie One supports MCP Apps (`view_ask`). In a compatible MCP client, such as Claude Desktop, you get Genie's live progress, chart and answer in a panel, with no UI code of your own.
+# MAGIC
+# MAGIC ### 📚 Learn more
+# MAGIC - [Genie One MCP server](https://docs.databricks.com/aws/en/agents/mcp-tools/genie-mcp): tools, MCP Apps view, authentication
+# MAGIC - [Genie Agent MCP server](https://docs.databricks.com/aws/en/agents/mcp-tools/genie-agent): one Genie agent as an MCP tool
+# MAGIC - [Call MCP tools from a Python agent](https://docs.databricks.com/aws/en/agents/custom-agents/use-mcp-tools): includes an OpenAI Agents SDK example, the same SDK your app uses
+# MAGIC - [Genie Conversation API](https://docs.databricks.com/aws/en/genie-agents/conversation-api) · [Download a visualization](https://docs.databricks.com/api/genie/v1/download-message-attachment-visualization): Option 1
+# MAGIC - [Genie Agent mode API](https://docs.databricks.com/aws/en/genie-agents/api): Option 2
+# MAGIC - [Monitor a Genie agent](https://docs.databricks.com/aws/en/genie-agents/monitor): what you just used
+# MAGIC - [MCP Apps specification](https://github.com/modelcontextprotocol/ext-apps): the open standard behind interactive tool views
+# MAGIC
+# MAGIC > ➡️ **Next: Module 4 (`04_AI_Gateway`).** You'll put your app's LLM behind Unity AI Gateway for rate limits, guardrails, budgets and usage tracking. That's the same gateway Genie One MCP is served through.
