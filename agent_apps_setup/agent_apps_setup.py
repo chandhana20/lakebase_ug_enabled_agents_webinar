@@ -1384,7 +1384,7 @@ from databricks.sdk.service import catalog as _cat
 dbutils.widgets.text("gw_service_name", "techmart_gw", "GW: model service name")
 dbutils.widgets.text("gw_primary_model", "system.ai.databricks-gpt-5-4", "GW: primary model")
 dbutils.widgets.text("gw_fallback_model", "system.ai.databricks-claude-haiku-5-5", "GW: fallback model")
-dbutils.widgets.text("gw_judge_model", "system.ai.gpt-5-4-mini", "GW: unsafe-content judge")
+dbutils.widgets.text("gw_judge_model", "system.ai.databricks-gpt-5-4-mini", "GW: unsafe-content judge")
 dbutils.widgets.dropdown("deploy_gateway_app", "true", ["true", "false"], "GW: pre-deploy app2")
 dbutils.widgets.text("lab_dir_name", "agent_apps_lab", "GW: lab folder (app2 source)")
 
