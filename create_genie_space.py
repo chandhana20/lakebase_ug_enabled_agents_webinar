@@ -6,7 +6,7 @@ token = dbutils.notebook.entry_point.getDbutils().notebook().getContext().apiTok
 H = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 BASE = f"https://{host}/api/2.0/genie/spaces"
 
-C = "serverless_stable_n0czyh_catalog"; S = "agent_apps_shared"
+C = "agent_apps_workshop"; S = "shared"
 h = lambda: uuid.uuid4().hex
 
 # reuse if present
@@ -37,7 +37,7 @@ else:
     body = {
         "warehouse_id": "5cb862c0eba2e25a",
         "title": "TechMart Analytics",
-        "description": "Structured NL->SQL analytics over TechMart orders, products, and policies (agent_apps_shared).",
+        "description": "Structured NL->SQL analytics over TechMart orders, products, and policies (agent_apps_workshop.shared).",
         "parent_path": "/Workspace/Users/chandhana.padmanabhan@databricks.com/genie_spaces",
         "serialized_space": json.dumps(serialized),   # string whose content is an object
     }
