@@ -1531,23 +1531,39 @@ except Exception as e:
 # MAGIC CAN_USE, and verifies the grant sticks. **Separate** from the base app (`agent-apps-techmart`):
 # MAGIC different name, source (`agent_gateway/`) and endpoint — nothing shared.
 # MAGIC
-# MAGIC > `[S4-NOTE]` The app source is read from `<setup-identity-home>/<lab_dir_name>/agent`. On
-# MAGIC > Vocareum the setup identity must be able to read that folder — ship the agent source where the
-# MAGIC > setup identity can see it (as `guide_app` ships in this setup folder), or point `lab_dir_name`
-# MAGIC > / the path below at it. Set `deploy_gateway_app=false` to skip (students can still deploy their
-# MAGIC > own in Module 4's optional appendix).
+# MAGIC > The app source ships bundled in this setup folder (`agent_apps_setup/agent`), so the setup
+# MAGIC > identity can always read it — including on Vocareum, where setup and lab are separate zips.
+# MAGIC > Set `deploy_gateway_app=false` to skip (students can still deploy their own in Module 4's
+# MAGIC > optional appendix).
 
 # COMMAND ----------
 
 # Step 14a — build the agent_gateway/ source (points LLM client at the gateway; aligns WORKSHOP_*)
-# Find the lab as a sibling of THIS setup folder, so it works under v2/ nesting and at Vocareum home
-# alike. `lab_dir_name` overrides the sibling folder name if the lab is named differently.
+# The agent source ships INSIDE this setup folder (agent_apps_setup/agent) so the privileged setup
+# job can always read it — required on Vocareum, where the setup and lab are imported as SEPARATE
+# zips to different locations, so the lab's agent/ is not reachable from the setup job. Falls back to
+# the sibling lab folder when they are co-located (e.g. a single-user workspace).
 _nb = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()
-_setup_parent = "/Workspace" + _nb.rsplit("/", 2)[0]  # parent of the setup FOLDER
+_setup_dir = "/Workspace" + _nb.rsplit("/", 1)[0]     # the setup folder (holds this notebook + agent/)
+_setup_parent = "/Workspace" + _nb.rsplit("/", 2)[0]  # parent (lab sits here as a sibling, if present)
 LAB_DIR_NAME = dbutils.widgets.get("lab_dir_name").strip() or "agent_apps_lab"
 LAB_BASE_DIR = f"{_setup_parent}/{LAB_DIR_NAME}"
-GW_SRC_DIR = f"{LAB_BASE_DIR}/agent"
-GW_APP_DIR = f"{LAB_BASE_DIR}/agent_gateway"
+
+
+def _ws_exists(_p):
+    try:
+        w.workspace.get_status(_p)
+        return True
+    except Exception:
+        return False
+
+
+if _ws_exists(f"{_setup_dir}/agent"):
+    GW_SRC_DIR = f"{_setup_dir}/agent"            # bundled in agent_apps_setup.zip (Vocareum path)
+    GW_APP_DIR = f"{_setup_dir}/agent_gateway"
+else:
+    GW_SRC_DIR = f"{LAB_BASE_DIR}/agent"          # co-located lab folder (single-user workspace)
+    GW_APP_DIR = f"{LAB_BASE_DIR}/agent_gateway"
 GW_AGENT_FILES = ["app.py", "app.yaml", "requirements.txt", "genie_tool.py", "ai_gateway.py", "README.md"]
 
 
