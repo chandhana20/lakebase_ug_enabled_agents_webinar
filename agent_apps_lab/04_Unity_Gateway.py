@@ -3,17 +3,17 @@
 # [tool.databricks.environment]
 # environment_version = "6"
 # ///
+# DBTITLE 1,Module 4 Overview
 # MAGIC %md
-# MAGIC # Module 4 · Unity AI Gateway — observe & govern `[S4-GW v2]`
+# MAGIC # Module 4 · Unity Gateway for governing Agentic App
 # MAGIC
-# MAGIC **What changed in v2:** the gateway is now **shared and pre-provisioned**. Setup created ONE
+# MAGIC Unity Gateway is pre-provisioned for this lab. Setup created ONE
 # MAGIC governed model service (`techmart_gw`) for everyone and **pre-deployed a governed app**
-# MAGIC (`agent-apps-techmart-gw`) that routes through it. You no longer build the service or deploy the
-# MAGIC governed app by hand — instead you **inspect how it was built, open the running governed app, and
-# MAGIC watch the governance work**: PII masking, unsafe-content blocking, fallback routing, tracing, usage.
+# MAGIC (`agent-apps-techmart-gw`) that routes through it. `techmart_gw` is a model service which is a LLM endpoint backed by Unity Gateway. You inspect how it was built, open the running governed app, and
+# MAGIC watch the governance work: PII masking, unsafe-content blocking, fallback routing, tracing, usage.
 # MAGIC
 # MAGIC ## Prerequisites
-# MAGIC - Modules 0-3 complete (the base agent `agent-apps-techmart` deploys and runs).
+# MAGIC - Modules 0-3 complete (your own agent app from Module 3, `agent-app-<your id>`, is deployed and running).
 # MAGIC - Account-admin to read `system.*` tables (usage/tracing).
 # MAGIC
 # MAGIC ## What you'll do
@@ -25,8 +25,8 @@
 # MAGIC
 # MAGIC | Feature | What it does | Where you see it |
 # MAGIC |---|---|---|
-# MAGIC | PII guardrail | Masks emails/phones/SSNs/cards in replies | agent reply · Policies tab |
-# MAGIC | Unsafe content | Blocks harmful requests (LLM judge) | agent reply (refusal) |
+# MAGIC | PII guardrail | Masks emails/phones/SSNs/cards in replies | Policies tab |
+# MAGIC | Unsafe content | Blocks harmful requests (LLM judge) | Policies tab |
 # MAGIC | Fallback routing | gpt-5-4 → claude-haiku-5-5 on 429/5xx | `system.ai_gateway.usage` |
 # MAGIC | Tracing | Logs full request/response payloads | inference table |
 # MAGIC | Usage & cost | Tokens, latency, cost by tag | `system.ai_gateway.usage` |
@@ -35,7 +35,7 @@
 
 # MAGIC %md ## 0 · Resolve the shared gateway
 # MAGIC Reads your app's `app.yaml` for the workshop catalog/schema, so the gateway name matches what
-# MAGIC setup created. (Override the widgets only if you're testing against a non-default catalog/schema.)
+# MAGIC setup created.
 
 # COMMAND ----------
 
@@ -116,8 +116,11 @@ for p in cfg.get("service_policies", []):
 # MAGIC %md
 # MAGIC ### How setup built it (reference)
 # MAGIC You don't run this — setup did, as the service owner. It's here so you can see **exactly** how a
-# MAGIC governed model service is created with the UC Model Services API. (Full runnable version:
-# MAGIC `agent_apps_setup/gateway_provision`.)
+# MAGIC governed model service is created with the UC Model Services API. If you want to use UI, here is the official guidance 
+# MAGIC https://docs.databricks.com/aws/en/ai-gateway/model-services#create-a-custom-model-service-  
+# MAGIC
+# MAGIC
+# MAGIC
 # MAGIC
 # MAGIC ```python
 # MAGIC # 1) Create the service: primary gpt-5-4 (100%) + claude-haiku-5-5 fallback + inference table
@@ -312,8 +315,9 @@ BUILD_MY_OWN = False  # set True for the optional hands-on deploy
 
 if BUILD_MY_OWN:
     import re as _re
-    MY_APP = "agent-apps-techmart-gw-" + _re.sub(r"[^a-z0-9]", "", EMAIL.split("@")[0].lower())[:6]
-    MY_APP = MY_APP[:30]
+    _u = _re.sub(r"-+", "-", _re.sub(r"[^a-z0-9]", "-", EMAIL.split("@")[0].lower())).strip("-")
+    # app2 = your Module 3 agent, redeployed with its LLM calls routed through the techmart_gw gateway
+    MY_APP = ("agent-app2-" + _u[-19:].lstrip("-")).rstrip("-")
     SRC, DST = f"{LAB_BASE_DIR}/agent", f"{LAB_BASE_DIR}/agent_gateway_mine"
 
     def ws_write(path, text):

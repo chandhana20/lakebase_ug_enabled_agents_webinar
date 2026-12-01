@@ -1,6 +1,6 @@
 # TechMart Support Analytics — Genie agent spec
 
-> `[S4-GENIE]` **New file.** This is the single source of truth for the Genie agent (formerly "Genie
+> This is the single source of truth for the Genie agent (formerly "Genie
 > space") that the TechMart support agent calls through its `genie_analytics` tool. The Genie Code prompt in
 > `02_Add_Genie` (Module 2) builds the agent from this file. The notebook's fallback cell builds the same
 > agent through the REST API by reading the JSON block below. **Edit the JSON block, not this summary.**
@@ -13,7 +13,7 @@
 - **Tables:** in `agent_apps_workshop.shared`: `customers`, `orders`, `returns`, `support_tickets`, `products`, `policies`.
 - **Instructions:** a single text instruction covering the join keys, metric definitions, lot codes, the partial current month, warranty, and PII.
 - **Sample questions:** the support-lead questions from the battery storyline.
-- **Example SQL:** *optional, a second step.* There are three query patterns the storyline depends on.
+- **Example SQL:** There are three query patterns that help Genie answer questions about support tickets.
 
 ## Spec (machine-readable — the notebook parses this block)
 

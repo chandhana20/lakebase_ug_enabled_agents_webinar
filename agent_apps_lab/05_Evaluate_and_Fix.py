@@ -36,6 +36,7 @@
 
 # COMMAND ----------
 
+# DBTITLE 1,Build the agent in-process
 import asyncio
 import os
 import sys
@@ -45,7 +46,7 @@ nest_asyncio.apply()  # the agent is async; this lets asyncio.run(...) work insi
 
 # Import the shipped agent (app.py) from your agent/ folder.
 _email = spark.sql("SELECT current_user() AS u").collect()[0]["u"]
-_agent_dir = f"/Workspace/Users/{_email}/agent_apps_lab/agent"
+_agent_dir = "/Workspace" + dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get().rsplit("/", 1)[0] + "/agent"
 if _agent_dir not in sys.path:
     sys.path.insert(0, _agent_dir)
 import app  # noqa: E402  (sets up the FMAPI chat_completions client + defines the tools/agent)

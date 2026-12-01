@@ -520,7 +520,6 @@ _CHAT_HTML = """<!doctype html>
       padding:7px 12px;cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
  .sug:hover{color:var(--red);border-color:var(--red);box-shadow:2px 2px 0 var(--red)}
  .sug:active{transform:translate(1px,1px)}
- #guide{margin-top:26px;font-size:12.5px;color:var(--faded)}
  a{color:var(--red)}
  @keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
  @keyframes printin{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
@@ -544,16 +543,10 @@ _CHAT_HTML = """<!doctype html>
  <div id="log"></div>
  <form id="f"><input id="m" autocomplete="off" placeholder="Ask the agent…" autofocus><button id="b">SEND</button></form>
  <div id="sugs"></div>
- <div id="guide"></div>
 </div>
 <script>
  const log=document.getElementById('log'),f=document.getElementById('f'),m=document.getElementById('m'),b=document.getElementById('b'),mem=document.getElementById('mem');
  document.getElementById('dt').textContent=new Date().toISOString().slice(0,10)+' · REG 04 · LANE 1';
- // Link the shared lab-guide app: app hosts are <name>-<workspace-id>.<domain>, so swap our app
- // name for the guide's. Zero API calls; degrades to nothing if the host shape ever changes.
- (function(){const h=location.host.match(/-(\\d+)\\.(.+)$/);if(h){
-   const u='https://agent-lab-guide-'+h[1]+'.'+h[2];
-   document.getElementById('guide').innerHTML='📖 <a href="'+u+'" target="_blank">Lab guide</a> · <a href="'+u+'/deck" target="_blank">field-guide deck</a>';}})();
  // OBO, visible: ask the app who it is acting as (the /me call carries YOUR forwarded token).
  fetch('/me').then(r=>r.json()).then(j=>{
    document.getElementById('who').textContent='acting as: '+(j.user||'(no OBO token — local dev?)');

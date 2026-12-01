@@ -1,25 +1,27 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
-# MAGIC # 🚀 Module 3 — Deploy your agent (click-through)
-# MAGIC ### The validated deploy sequence as runnable cells — just **Run All**
+# MAGIC # 🚀 Module 3 — Deploy your agent
 # MAGIC
-# MAGIC Genie Code typically *runs this notebook* for you in Module 2. It's also the click-through
-# MAGIC fallback: use it when you'd rather click than chat, a Genie deploy hiccuped, or the chat header
-# MAGIC says **"memory: off"**. Re-running it is safe: it waits for any deployment already in flight,
-# MAGIC preserves the Lakebase resource, and tracks the exact deployment created by this run.
+# MAGIC > ➡️ Click the **Run all** button above this cell now to run all of the cells in order.
 # MAGIC
-# MAGIC The five steps: **create** the app with its Lakebase memory resource → **wait** for compute →
-# MAGIC **set up database access** for memory → **set the OBO scopes** → **deploy**, confirm memory,
-# MAGIC and print your app URL.
+# MAGIC This notebook will **create** the app with a Lakebase memory resource → **wait** for compute →
+# MAGIC **set up database access** for the memory → **set the on-behalf-of scopes** → **deploy** the app, confirm the app memory is available,
+# MAGIC and finally print your app URL.
 # MAGIC
-# MAGIC > ⏱️ A fresh deploy takes **5–10 minutes**, mostly waiting. While it runs, go meet your agent:
-# MAGIC > open `agent/app.py` and find `build_agent()` (the guide walks you through it).
+# MAGIC > ⏱️ A deploy takes **5–10 minutes**, mostly waiting. 
+# MAGIC
+# MAGIC While its running, go meet your agent:
+# MAGIC > open `agent/app.py` and find `build_agent()` (the instructor will walk you through it).
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ## Setup — who you are, what we'll call the app
-# MAGIC Same app-name derivation as `00_Start_Here`. No edits needed — just run.
+# MAGIC Same app-name derivation as `00_Start_Here`. No edits needed.
 
 # COMMAND ----------
 
@@ -33,9 +35,8 @@ EMAIL = (spark.sql("SELECT current_user() AS u").collect()[0]["u"] or "").strip(
 username = re.sub(r"-+", "-", re.sub(r"[^a-z0-9]", "-", EMAIL.split("@")[0].lower())).strip("-")
 if username and username[0].isdigit():
     username = "u-" + username
-# Keep the TAIL when truncating — lab usernames share a long common prefix and differ in the
-# trailing digits (same rule as 00_Start_Here; don't build a different name here).
-APP_NAME = "agent-apps-techmart"  # fixed name for this workspace deploy (was derived from email)
+# Define the app name using the same rule as you did in 00_Start_Here.
+APP_NAME = ("agent-app-" + username[-19:].lstrip("-")).rstrip("-")
 assert APP_NAME and len(APP_NAME) <= 30 and re.fullmatch(r"[a-z0-9-]+", APP_NAME), APP_NAME
 
 TOKEN = dbutils.notebook.entry_point.getDbutils().notebook().getContext().apiToken().get()
@@ -335,14 +336,14 @@ ensure_sp_role(" (pre-deploy)")
 
 # MAGIC %md
 # MAGIC ## Step 4 — Preserve Lakebase and set the OBO scopes
-# MAGIC `sql` + `vector-search` + `genie` `[S4-GENIE]`: the three ways your agent's tools act **as you** (that's the consent
+# MAGIC `sql` + `vector-search` + `genie`: the three ways your agent's tools act **as you** (that's the consent
 # MAGIC screen you'll click through on first open). This uses a field-masked app update, so changing
 # MAGIC scopes cannot detach the `postgres` memory resource. If an earlier **Run All** is still
 # MAGIC deploying, this step waits for it rather than colliding with it.
 
 # COMMAND ----------
 
-DESIRED_SCOPES = ["sql", "vector-search", "genie"]  # [S4-GENIE] + genie (genie_analytics runs OBO)
+DESIRED_SCOPES = ["sql", "vector-search", "genie"]  # genie_analytics runs OBO
 
 
 def postgres_resource_is_correct(resource):
@@ -412,7 +413,7 @@ if not any(postgres_resource_is_correct(res) for res in app.get("resources") or 
     fail("Verifying the postgres resource after the app update", status, app)
 if set(app.get("user_api_scopes") or []) != set(DESIRED_SCOPES):
     fail("Verifying user_api_scopes after the app update", status, app)
-print(f"✅ postgres resource attached; user_api_scopes = {DESIRED_SCOPES}")  # [S4-GENIE] prints genie too
+print(f"✅ postgres resource attached; user_api_scopes = {DESIRED_SCOPES}")  # prints genie too
 
 # COMMAND ----------
 
@@ -424,6 +425,8 @@ print(f"✅ postgres resource attached; user_api_scopes = {DESIRED_SCOPES}")  # 
 
 # COMMAND ----------
 
+# DBTITLE 1,Deploy the source and wait for RUNNING
+SOURCE_CODE_PATH = f"/Workspace/Users/{EMAIL}/agent_apps_lab/agent"
 print("Starting deployment …")
 status, body = api("POST", f"{APP_PATH}/deployments", {"source_code_path": SOURCE_CODE_PATH})
 if status != 200:
@@ -477,7 +480,7 @@ displayHTML(
     f'First open shows a <b>"Permission Requested"</b> consent screen (Databricks SQL, Vector '
     f'Search and Genie) — click <b>Authorize</b>, then chat. The chat header should say '
     f'<b>memory:&nbsp;session</b>; if it ever says <b>memory:&nbsp;off</b>, just re-run this notebook.'
-    # [S4-GENIE] Genie scope + the re-authorize tip
+    # Genie scope + the re-authorize tip
     f'<br>If the agent says Genie is unavailable or missing a scope, open the app in a '
     f'<b>private window</b> and click <b>Authorize</b> again.</div>'
 )
@@ -485,31 +488,21 @@ displayHTML(
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 🎧 Try it: the refund call `[S4-GENIE]`
-# MAGIC Your app is running, with Genie wired in as the **`genie_analytics`** tool (Chat mode). Time to use
-# MAGIC it the way a support rep would: on a live customer call, without telling it which tool to use.
+# MAGIC ## 🎧 Try it: the refund call 
+# MAGIC Once your app is running, let's try it on a live customer call. 
 # MAGIC
-# MAGIC **You are a TechMart support rep.** A customer calls in. They bought **AudioMax Sport Earbuds** a few
-# MAGIC weeks ago, the battery is failing, and they want a refund. You handle the call, and then you
-# MAGIC wonder whether this is just one bad unit.
+# MAGIC > ➡️ Please **Run** the next cell. 
 # MAGIC
-# MAGIC | Step | You ask the app | Tool the agent should pick | What it shows |
-# MAGIC |---|---|---|---|
-# MAGIC | 1 | The caller's order and refund eligibility | `get_order_status` + `get_return_policy` (UC functions) | Point lookups are fast and exact. The PII mask redacts the email **as you** |
-# MAGIC | 2 | "Is this a one-off?" | **`genie_analytics`** | Counting across every ticket. No single lookup can do this. *Watch the tool chip:* if the agent calls `search_products` instead, it will quote the "8-hour battery" marketing copy. That's a misroute, and you'll measure it in Module 5 |
-# MAGIC | 3 | "Which production lot is this caller's unit from, and is that lot worse?" | `genie_analytics` | The order lookup doesn't return lot codes. Genie joins tickets → orders → lots and finds the root cause |
-# MAGIC | 4 | "Who else bought from the bad lots and hasn't contacted us?" | `genie_analytics` | Turns one call into proactive outreach. Emails stay redacted, because Genie runs as you too |
-# MAGIC
-# MAGIC **First run the next cell.** It finds **your** caller in the data (a recent earbuds buyer with an open
-# MAGIC battery ticket and no refund yet) and prints the exact prompts. Then paste them into your app **one at a
-# MAGIC time, in the same chat**, and watch the 🔧 tool chips.
+# MAGIC It finds your caller in the data and prints out **four (4) specific prompts** you will copy and paste into your app.
 
 # COMMAND ----------
 
-# [S4-GENIE] Self-contained: works even if you run only this cell (re-reads the spec for the catalog/schema).
+# DBTITLE 1,Find your caller and print the refund-call prompts
+# Self-contained: works even if you run only this cell (re-reads the spec for the catalog/schema).
 import json, re  # noqa: E401
 _email = spark.sql("SELECT current_user() AS u").collect()[0]["u"]
-with open(f"/Workspace/Users/{_email}/agent_apps_lab/GENIE_AGENT_SPEC.md") as _f:
+_lab_dir = "/Workspace" + dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get().rsplit("/", 1)[0]
+with open(f"{_lab_dir}/GENIE_AGENT_SPEC.md") as _f:
     _spec = json.loads(re.search(r"```json\s*(\{.*?\})\s*```", _f.read(), re.S).group(1))
 FQ = f"{_spec['catalog']}.{_spec['schema']}"
 
@@ -564,8 +557,7 @@ print("=" * 100)
 # MAGIC %md
 # MAGIC ### What to notice
 # MAGIC - **Routing is the model's choice.** Nothing in the app says "send trend questions to Genie". The model
-# MAGIC   reads each tool's description and picks one. The 🔧 chips in the chat show what it picked, so watch
-# MAGIC   step 2 closely.
+# MAGIC   reads each tool's description and picks one. The blue text in the chat show what it picked.
 # MAGIC - **Genie shows its work.** Each `genie_analytics` result includes the SQL Genie ran, so you can check *how*
 # MAGIC   it defined "affected lot" or "last 6 months". Different wording can mean a slightly different
 # MAGIC   definition and number.
@@ -579,21 +571,7 @@ print("=" * 100)
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 👉 Now use your app `[S4-GENIE]`
-# MAGIC 1. **Open your app URL** (above) → **Authorize** on the consent screen → say hello.
-# MAGIC 2. Check the chat header shows **memory: session** (your agent remembers the conversation —
-# MAGIC    you'll go look at the actual rows in Lakebase in Module 5½).
-# MAGIC 3. Try the OBO governance story — ask about order `ORD-10001` and watch the PII come back redacted.
-# MAGIC 4. Take **the refund call** above (paste the prompts the caller cell printed, one at a time).
-# MAGIC 5. Then read the two sections below: what your app actually asked Genie, and how to go further.
-# MAGIC
-# MAGIC > Something off? Re-running this whole notebook is always safe — it reuses the app, repairs
-# MAGIC > the role, re-deploys, and restarts only when needed.
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 🔍 Behind the scenes: what your app actually asked Genie `[S4-GENIE]`
+# MAGIC ## 🔍 Behind the scenes: what your app actually asked Genie 
 # MAGIC
 # MAGIC Go back to your Genie agent and look at the refund call from **Genie's** side.
 # MAGIC
@@ -636,4 +614,4 @@ print("=" * 100)
 # MAGIC - [Monitor a Genie agent](https://docs.databricks.com/aws/en/genie-agents/monitor): what you just used
 # MAGIC - [MCP Apps specification](https://github.com/modelcontextprotocol/ext-apps): the open standard behind interactive tool views
 # MAGIC
-# MAGIC > ➡️ **Next: Module 4 (`04_AI_Gateway`).** You'll put your app's LLM behind Unity AI Gateway for rate limits, guardrails, budgets and usage tracking. That's the same gateway Genie One MCP is served through.
+# MAGIC > ➡️ Please **Continue** to the next module `04_Unity_Gateway`.

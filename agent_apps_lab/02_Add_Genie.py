@@ -1,11 +1,13 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
-# MAGIC # Module 2 · Add Genie (≈15 min) `[S4-GENIE]`
-# MAGIC *`[S4-GENIE]` This notebook replaces the Module 2 placeholder (2026-11-01). Ported from Jim's
-# MAGIC `02a_Create_Genie_Agent`.*
+# MAGIC # Module 2 · Add Genie (~15 min)
 # MAGIC
 # MAGIC ## Why your agent needs Genie
-# MAGIC Your TechMart support agent has **point tools**. Each one answers a question about **one thing**:
+# MAGIC Your support agent will include several **point tools**. Each one answers a question about **one thing**:
 # MAGIC
 # MAGIC | Tool | Answers | Example |
 # MAGIC |---|---|---|
@@ -14,12 +16,12 @@
 # MAGIC | `get_return_policy` (UC function) | the official policy text | *"What's the warranty?"* |
 # MAGIC | `search_products` (Vector Search) | marketing product docs | *"Which headphones are good for the gym?"* |
 # MAGIC
-# MAGIC None of them can answer *"Is this a one-off, or are lots of customers reporting it?"* That takes
+# MAGIC None of them can answer *"Is this a one-off, or are many customers reporting it?"* That requires
 # MAGIC **SQL across thousands of rows**: counting, joining, trending, comparing. You could write a new UC
 # MAGIC function for every such question, but you'd never finish, and follow-ups like *"is it getting
 # MAGIC worse?"* can't be written ahead of time.
 # MAGIC
-# MAGIC A **Genie agent** (formerly a *Genie space*) closes that gap. You give it governed tables plus
+# MAGIC A **Genie Agent** (formerly, *Genie Space*) closes that gap. You give it governed tables plus
 # MAGIC instructions in plain English. It turns each question into SQL, runs it on a SQL warehouse, and
 # MAGIC answers with the numbers **and the SQL it ran**. It keeps a conversation, so follow-up questions
 # MAGIC build on earlier ones.
@@ -30,19 +32,19 @@
 # MAGIC                    │  the LLM reads each tool's description and picks one
 # MAGIC     ┌──────────────┼──────────────────┬─────────────────────────────┐
 # MAGIC     ▼              ▼                  ▼                             ▼
-# MAGIC  UC functions   search_products    get_return_policy            genie_analytics  ◄── NEW
-# MAGIC  (one order /   (Vector Search,    (policy text)                (Genie Conversation API)
+# MAGIC  UC functions   search_products    get_return_policy            genie_analytics  
+# MAGIC  (one order /   (AI Search,        (policy text)                (Genie Conversation API)
 # MAGIC   one product)   marketing docs)                                     │
 # MAGIC     │              │                                                 ▼
 # MAGIC     └──────────────┴────────── all run AS YOU (on-behalf-of-user) ──►  Genie agent
 # MAGIC                                 → Unity Catalog masks follow you       "TechMart Support Analytics"
 # MAGIC                                                                         → NL→SQL on agent-apps-shared
 # MAGIC ```
-# MAGIC - Your app calls Genie through a new tool, **`genie_analytics`**. The model routes **"how many / is it
+# MAGIC - Your app calls Genie through a tool, **`genie_analytics`**. The model routes **"how many / is it
 # MAGIC   getting worse / compare / which customers"** questions to Genie, and single lookups to the UC
 # MAGIC   functions. Nothing hard-codes this routing; the tool descriptions steer the model.
 # MAGIC - The app finds your Genie agent **by name** (`TechMart Support Analytics`), the same way it finds the
-# MAGIC   SQL warehouse, so you don't paste any IDs.
+# MAGIC   SQL warehouse, so you don't have resource IDs stuck in your code to complicate your DevOps (Dev/Test/Prod) deployment process.
 # MAGIC - Genie runs **on behalf of you**, like every other tool. The column mask that redacts customer PII
 # MAGIC   in Module 1 also redacts it in Genie's answers.
 # MAGIC
@@ -66,26 +68,30 @@
 # MAGIC ```
 # MAGIC - **`orders.lot_code`** records the **production lot** a unit shipped from. `P006-L2603` means product
 # MAGIC   P006, made in **March 2026**. Keep that in mind.
-# MAGIC - `support_tickets` and `returns` link to an order, so every complaint traces back to a product **and**
-# MAGIC   a production lot.
+# MAGIC - `support_tickets` and `returns` link to an order, so every complaint traces back to a product **and
+# MAGIC   a production lot**.
 # MAGIC
 # MAGIC ## Something is going on in this data
-# MAGIC In Module 1 you found bugs in the **marketing docs**. This time the problem is in the
-# MAGIC **operational data**: one product has a problem that is **getting worse**, and the marketing copy
-# MAGIC says nothing about it. You won't find it by looking up one order, and Vector Search will never
-# MAGIC surface it. Once your app can call Genie, you'll ask it to track down what's wrong, how bad it is,
-# MAGIC and who is affected. Run the next cell for a first look.
+# MAGIC In Module 1 you data quality issues in the **marketing docs**. This time there is a real business problem hidden in the
+# MAGIC **operational data**: one product has a problem that is **getting worse**. You won't find it by looking up orders, and AI Search will never
+# MAGIC find it. But your agent is connected to Genie and it will help you track down what's wrong, how bad it is,
+# MAGIC and who is affected. 
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ### A quick look at the data
-# MAGIC Row counts, a few support tickets, and ticket volume by category over the last 9 months. Notice
-# MAGIC the `***REDACTED***` emails (the column mask, applied to **you**). Is any category behaving
-# MAGIC differently from the others?
+# MAGIC ## 1 · Take a look at the data
+# MAGIC > ➡️ Please **Run** the cell below.
+# MAGIC This produces two outputs:
+# MAGIC 1. A table showing customer comments in support tickets related to `Battery` issues. Browse these comments.
+# MAGIC 2. A table showing support issues by month.
+# MAGIC > ➡️ Click the "+" button on the second output table to create a visualization of the data. 
+# MAGIC
+# MAGIC Tip: Uncheck the "Horizontal" box to make a vertical bar chart showing support issues by month, grouped by `category`.
 
 # COMMAND ----------
 
+# DBTITLE 1,Load spec and preview data
 import json
 import re
 
@@ -93,7 +99,7 @@ from databricks.sdk import WorkspaceClient
 
 w = WorkspaceClient()
 EMAIL = spark.sql("SELECT current_user() AS u").collect()[0]["u"]
-LAB_DIR = f"/Workspace/Users/{EMAIL}/agent_apps_lab"
+LAB_DIR = "/Workspace" + dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get().rsplit("/", 1)[0]
 SPEC_PATH = f"{LAB_DIR}/GENIE_AGENT_SPEC.md"
 
 
@@ -150,26 +156,32 @@ display(spark.sql(f"""
     FROM {FQ}.support_tickets t, as_of
     WHERE t.created_date > add_months(as_of.d, -9)
     GROUP BY 1, 2 ORDER BY 1, 2"""))
-# Tip: switch the second result to a bar chart (month on X, tickets on Y, group by category).
+# Tip: click the + button to make a visualization of the second query output; uncheck the Horizontal box to make a vertical bar (month on X, tickets on Y, group by category).
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Build your Genie agent
-# MAGIC Everything the agent needs (tables, instructions, sample questions) is in
-# MAGIC **`GENIE_AGENT_SPEC.md`** in this folder. Open it and skim it. The JSON block at the bottom is
-# MAGIC exactly what gets built.
+# MAGIC ### What did you notice?
+# MAGIC > Battery issues **spiked 6 months ago** and are climbing.
 # MAGIC
-# MAGIC **Two ways to build it. Pick one:**
-# MAGIC 1. **Genie Code (recommended).** Run the next cell, then follow its instructions.
-# MAGIC 2. **Click-through fallback.** Skip to *Fallback* below and run that cell instead.
+# MAGIC ![image_1795570699290.png](img/image_1795570699290.png "image_1795570699290.png")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 1 · Get your Genie Code prompt
-# MAGIC Run this cell. It finds the shared SQL warehouse and prints a prompt with **your** values filled
-# MAGIC in. Copy the prompt from the output box.
+# MAGIC ## Let's Build your Genie Agent
+# MAGIC There is a comprehensive UI for creating Genie Agents where you can choose the data tables, specify custom instructions, define trusted SQL queries, and more. For the sake of time in this workshop you'll feed all this configuration data to Genie Code in a prompt and it will make your Genie Agent for you.
+# MAGIC
+
+# COMMAND ----------
+
+# MAGIC %md
+# MAGIC ## 2 · Get your Genie Code prompt 
+# MAGIC
+# MAGIC > ➡️ Please **Run** the cell below and then **copy its output into Genie Code and submit it**.
+# MAGIC
+# MAGIC
+# MAGIC While you are waiting for your Genie Agent to be created, you can browse `GENIE_AGENT_SPEC.md` to see what tables and instructions are being provided.
 
 # COMMAND ----------
 
@@ -181,135 +193,49 @@ GENIE_CODE_PROMPT = f"""Create a Genie agent exactly as specified in the attache
 - Tables: only the {len(SPEC['tables'])} tables listed, in {SPEC['catalog']}.{SPEC['schema']}.
 - Instructions: add every line of "instructions" as the agent's text instructions.
 - Sample questions: add every "sample_questions" entry.
+- Example SQL: add every "example_sql" entry, using each question and its SQL exactly as written.
 - SQL warehouse: {SPEC['warehouse_name']} (id {wh.id}).
-Do not add example SQL yet, and do not modify any tables or permissions. When you're done, reply with the agent's ID and link."""
+Do not modify any tables or permissions. 
+When you're done, reply with the agent's ID and link."""
 
-print("STEP 1 — In Genie Code, attach GENIE_AGENT_SPEC.md (Add context → Attach files, or type @GENIE_AGENT_SPEC.md).")
-print("STEP 2 — Paste this prompt and send it. Click Allow/Run when Genie Code asks.\n")
-print("=" * 100)
 print(GENIE_CODE_PROMPT)
-print("=" * 100)
+
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ### Optional · Add example SQL (second prompt)
-# MAGIC Example SQL teaches Genie the exact query patterns for the hardest questions: tickets per
-# MAGIC month, failure rate by production lot, and affected customers. Once the agent exists, send this
-# MAGIC follow-up in the **same** Genie Code chat:
-# MAGIC
-# MAGIC ```
-# MAGIC Add the three "example_sql" entries from GENIE_AGENT_SPEC.md to the TechMart Support Analytics Genie agent as example SQL queries. Use each question and its SQL exactly as written.
-# MAGIC ```
+# MAGIC ### What gets created?
+# MAGIC You should see something like this in Genie Code when its finished.
+# MAGIC ![image_1796055839173.png](./img/image_1796055839173.png "image_1796055839173.png")
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## Fallback · Create the agent with the API (skip if Genie Code worked)
-# MAGIC ⚠️ **Only run the next cell if Genie Code did not create your agent.** It runs the helper notebook
-# MAGIC `02_Add_Genie_fallback`, which builds the same agent from the same spec through the Genie REST API, as
-# MAGIC you. Safe to re-run: an existing agent with this name is updated, not duplicated. `[S4-GENIE]` *The
-# MAGIC fallback code now lives in that helper so this notebook stays short.*
-
-# COMMAND ----------
-
-# DBTITLE 1,⚠️ Fallback — only run this if Genie Code didn't create your agent
-# MAGIC %run ./02_Add_Genie_fallback
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ## 2 · Check your agent (run this whichever way you built it)
-# MAGIC Finds your agent **by name**, the same way your app will, and asks it the first storyline
-# MAGIC question. You should get a monthly count of AudioMax Sport Earbuds battery tickets that climbs
-# MAGIC over the last several months.
-
-# COMMAND ----------
-
-import time
-
-# [S4-FIX] clear message if the first code cell ("A quick look at the data") wasn't run in this session
-assert "find_agent" in globals() and "SPEC" in globals(), (
-    "Run the first code cell ('A quick look at the data') first — it defines SPEC and find_agent().")
-SPACE_ID = find_agent(SPEC["title"], wait_s=90)
-assert SPACE_ID, (f"No Genie agent named '{SPEC['title']}' found. Re-check the name in Genie Code, "
-                  "or run the Fallback cell.")
-print(f"Found '{SPEC['title']}' ({SPACE_ID})\n")
-
-QUESTION = "How many battery tickets per month have we had for the AudioMax Sport Earbuds?"
-msg = w.api_client.do("POST", f"/api/2.0/genie/spaces/{SPACE_ID}/start-conversation",
-                      body={"content": QUESTION})
-conv_id, msg_id = msg["conversation_id"], msg["message_id"]
-path = f"/api/2.0/genie/spaces/{SPACE_ID}/conversations/{conv_id}/messages/{msg_id}"
-for _ in range(60):
-    msg = w.api_client.do("GET", path)
-    if msg.get("status") in ("COMPLETED", "FAILED", "CANCELLED"):
-        break
-    time.sleep(3)
-print(f"Q: {QUESTION}\nstatus: {msg.get('status')}")
-
-# [S4-GENIE] Show the answer first, then the SQL, then the rows as a real table (was raw lists first).
-import re as _re
-import pandas as pd
-
-answers, queries = [], []
-for att in msg.get("attachments", []) or []:
-    if att.get("text"):
-        answers.append(att["text"].get("content", ""))
-    if att.get("query"):
-        queries.append(att)
-
-for a in answers:
-    print("\nGenie's answer:\n" + _re.sub(r"\*\*(.+?)\*\*", r"\1", a))  # drop **bold** markers
-
-for att in queries:
-    print("\nThe SQL Genie ran (you can expand the same SQL in the Genie UI):\n")
-    print(att["query"].get("query", ""))
-    res = w.api_client.do("GET", f"{path}/attachments/{att['attachment_id']}/query-result")
-    sr = res.get("statement_response", {}) or {}
-    cols = [c["name"] for c in (sr.get("manifest", {}).get("schema", {}).get("columns", []) or [])]
-    rows = (sr.get("result", {}) or {}).get("data_array", []) or []
-    if rows:
-        df = pd.DataFrame(rows, columns=cols or None)
-        # ISO timestamps like 2026-05-01T00:00:00.000Z -> 2026-05-01
-        df = df.apply(lambda col: col.str.replace(r"T00:00:00(\.000)?Z$", "", regex=True)
-                      if pd.api.types.is_string_dtype(col) or col.dtype == object else col)
-        print("\nThe result rows:")
-        display(df)
+# MAGIC ## 3 · Meet your Genie Agent
+# MAGIC
+# MAGIC Open your new Genie Agent and ask it a question.
+# MAGIC
+# MAGIC Then we'll have a tour of the UI and discuss the **two modes** Genie Agents can operate in.
+# MAGIC
+# MAGIC ### ➡️ Open your Genie Agent UI
+# MAGIC
+# MAGIC 1. In the left sidebar, **right-click Genie Agents** and choose **open in new browser tab**.
+# MAGIC > Tip: its helpful to have this Notebook and the Genie Agent in two browser tabs so you can switch back and forth.
+# MAGIC 2. In the Genie Agent tab find your **TechMart Support Analytics** agent and click it. 
+# MAGIC 3. Ask it the following question (leave the mode toggle set to `Agent` (vs. `Chat`) for now: 
+# MAGIC
+# MAGIC > `How many battery tickets per month have we had for the AudioMax Sport Earbuds?`
+# MAGIC
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ## 3 · Meet your Genie agent `[S4-GENIE]`
+# MAGIC ### Two modes: Chat and Agent
 # MAGIC
-# MAGIC You've built **TechMart Support Analytics**. Before the app uses it as a tool, try it yourself, the way a support lead would. You'll see what Genie does with a question, how it remembers a conversation, and the **two modes** Genie can work in.
-# MAGIC
-# MAGIC ### 🧭 Open your agent in the Genie UI
-# MAGIC
-# MAGIC 1. In the left sidebar, click **Genie**.
-# MAGIC 2. Find **TechMart Support Analytics** in the list of agents and open it. Use the link printed by the check cell above if that's easier.
-# MAGIC 3. Take a quick look around before you ask anything:
-# MAGIC
-# MAGIC | Where | What it shows |
-# MAGIC |---|---|
-# MAGIC | **Chat area** (center) | Your conversation. Each answer has the **SQL Genie ran**. Expand it, because that's how you check Genie's work |
-# MAGIC | **Sample questions** | The starter questions from `GENIE_AGENT_SPEC.md` |
-# MAGIC | **Mode selector** next to the message box | Switches between **Chat** and **Agent** mode (explained below) |
-# MAGIC | **Configure → Data** | The 6 tables this agent can query, and nothing else |
-# MAGIC | **Configure → Instructions** | The 11 instruction lines from the spec: joins, lot codes, "today", the partial month, PII |
-# MAGIC | **New chat** | Starts a fresh conversation, so Genie forgets earlier context |
-# MAGIC
-# MAGIC > 💡 Genie runs **as you**. Everything it can see is filtered by your Unity Catalog permissions, so the PII mask from Module 1 applies here too.
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC ### 🔀 Two modes: Chat and Agent
-# MAGIC
-# MAGIC The same Genie agent can answer in two different ways:
+# MAGIC The same Genie Agent can answer in two different ways:
 # MAGIC
 # MAGIC - **Chat mode** answers a question by writing **one SQL query**, running it, and replying with the result. It's quick and predictable, and good for "how many / which / compare" questions. It also remembers the conversation, so a follow-up like *"which product is that?"* works.
-# MAGIC - **Agent mode** (formerly *Research Agent*) treats the question as an **investigation**. It plans several steps, runs multiple queries, checks the results, and writes a report with citations. It's slower, and suited to open-ended questions: *"why…?"*, *"look through… and summarize"*. A faster variant, **Flash**, is in beta.
+# MAGIC - **Agent mode** treats the question as an **investigation**. It plans several steps, runs multiple queries, checks the results, and writes a report with citations. It's slower, and suited to open-ended questions: *"why…?"*, *"look through… and summarize"*. A faster variant of Agent mode called **Flash** is in beta.
 # MAGIC
 # MAGIC | | **Chat mode** | **Agent mode** |
 # MAGIC |---|---|---|
@@ -321,36 +247,37 @@ for att in queries:
 # MAGIC | **Data it can use** | The agent's tables | The agent's tables, plus files in UC volumes and MCP-connected sources |
 # MAGIC | **API** | Conversation API: `POST /api/2.0/genie/spaces/{space_id}/start-conversation`, then poll the message | Agent API: `POST /api/2.0/genie/agents/{agent_id}/responses`, which streams progress (server-sent events) |
 # MAGIC | **Docs** | [Conversation API guide](https://docs.databricks.com/aws/en/genie-agents/conversation-api) · [Start conversation reference](https://docs.databricks.com/api/genie/v1/genie-start-conversation) | [Agent mode API](https://docs.databricks.com/aws/en/genie-agents/api) |
-# MAGIC | **Availability** | Generally available | A workspace admin must turn it on from the **Previews** page |
+# MAGIC
 # MAGIC
 # MAGIC More background: [Genie Agents concepts](https://docs.databricks.com/aws/en/genie-agents/concepts).
 # MAGIC
-# MAGIC > 🛠️ **Why your app uses Chat mode.** In Module 3 your support app calls Genie as a **tool**: one question in, one answer back, in a few seconds, while the rep is on the phone. Chat mode fits that exactly. Agent mode would need the app to handle a stream of progress events, wait minutes, and cancel runs, which is a lot more app code for a live support chat. It's a good fit for analysts, and later for an app built around longer investigations.
+# MAGIC > 🛠️ **Why your app uses Chat mode.** In Module 3 your support app calls Genie as a **tool**: one question in, one answer back, in a few seconds, while the rep is on the phone. Chat mode fits that exactly. Agent mode would need the app to handle a stream of progress events, handle cancel events, and more, which is more involved than we have time for in this workshop. It's a good fit for analysts, or an app built to support longer investigations.
 
 # COMMAND ----------
 
 # MAGIC %md
-# MAGIC ### 🧪 Try it: three questions
+# MAGIC ### Try it: three questions
 # MAGIC
-# MAGIC Ask these **in order**. Questions 1 and 2 go in the **same Chat-mode conversation**. Question 3 goes in a **new Agent-mode conversation**. Copy each question from the table.
+# MAGIC Ask these **in order**. For questions 1 and 2 click the Pencil icon at the top to start a new chat and choose **Chat-mode**. For question 3 use a new **new Agent-mode** conversation. 
+# MAGIC
+# MAGIC Copy each question from the table below.
 # MAGIC
 # MAGIC | # | Mode | Question | What it shows |
 # MAGIC |---|---|---|---|
-# MAGIC | 1 | Chat | How many support tickets did we get in the last 3 months, by category? | A broad count over the whole ticket table. Expand the SQL, and note how Genie decided what "last 3 months" means |
+# MAGIC | 1 | Chat | How many support tickets did we get in the last 3 months, by category? | A broad count over the whole ticket table. Click `Show Code`, and note how Genie decided what "last 3 months" means |
 # MAGIC | 2 | Chat (follow-up) | Which product accounts for most of the battery tickets? | **Conversation memory.** You never restate "battery tickets in the last 3 months", because Genie carries the context from question 1 |
 # MAGIC | 3 | **Agent (new chat)** | Look through our support tickets for any safety-related complaints and summarize what you find. | **Searching the haystack.** There's no "safety" category, so Genie has to dig through priorities and ticket summaries over several steps |
 # MAGIC
-# MAGIC > ⏱️ Question 3 takes longer, because Agent mode is investigating, not running a single query. If your workspace doesn't show an Agent option, just read this step. The app uses Chat mode either way.
+# MAGIC > ⏱️ Question 3 takes longer, because Agent mode is investigating, not running a single query.
 
 # COMMAND ----------
 
 # MAGIC %md
 # MAGIC ### What you should have noticed
 # MAGIC
-# MAGIC - **One category stands out.** Battery tickets far outnumber every other category, and almost all of them are for a single product: the **AudioMax Sport Earbuds**. Now open that product's marketing doc from Module 1. It still promises an *"8-hour battery"*. The marketing copy says nothing about this problem; the operational data does.
+# MAGIC - **One category stands out.** Battery tickets far outnumber every other category, and almost all of them are for a single product: the **AudioMax Sport Earbuds**. The marketing doc promises an *"8-hour battery"* but the operational data surfaces a concern.
 # MAGIC - **Genie shows its work.** Every answer comes with the SQL it ran, so you can check *how* it defined "last 3 months" or "battery ticket". Different wording can mean a different definition and a different number.
-# MAGIC - **Conversations have memory.** Question 2 relied on question 1. Click **New chat** and ask question 2 on its own: Genie has to guess what "the battery tickets" means.
+# MAGIC - **Conversations have memory.** Question 2 relied on question 1. 
 # MAGIC - **Agent mode dug deeper.** With no "safety" category, it still found the **overheating reports** (high-priority battery tickets that mention heat) by combining several queries. That's the kind of question Agent mode is for.
-# MAGIC - **Governance came along.** Any customer emails in the results show `***REDACTED***`. Genie ran as you.
 # MAGIC
-# MAGIC > ➡️ **Next: Module 3 (`03_Deploy_App`).** You'll deploy the support app with Genie wired in as a tool, `genie_analytics` (Chat mode), then take a real customer call and watch the app decide on its own when to ask Genie.
+# MAGIC > ➡️ Please **Continue** to the next module `03_Deploy_App`.
